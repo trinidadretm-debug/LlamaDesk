@@ -372,7 +372,7 @@ impl EngineManager {
         }
         let attempts = self.plan(prefs, &params.model);
         if attempts.is_empty() {
-            let msg = "No hay ningún motor instalado. Ejecuta scripts/fetch-engines.ps1 (llama.cpp) o scripts/build-ik-llama.ps1 (ik_llama.cpp).";
+            let msg = "No hay ningún motor instalado. Ábrelo en Configuración → Motor e instálalo con un clic.";
             self.update(|s| {
                 s.status = Status::Error;
                 s.error = Some(msg.into());

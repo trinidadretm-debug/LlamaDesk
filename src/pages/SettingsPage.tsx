@@ -377,6 +377,18 @@ function EngineSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
   const [busy, setBusy] = useState<string | null>(null);
   const toggleLogs = useUi((x) => x.toggleLogs);
   const refresh = () => void api.enginesInfo().then(setList);
+  const installOfficial = async () => {
+                if (!(await ask("Se descargará la última versión oficial de llama.cpp (CPU y CUDA, unos 800 MB) desde GitHub. ¿Continuar?", { ok: "Descargar" }))) return;
+                setBusy("update");
+                toggleLogs();
+                try {
+                  setUpd(`Actualizado a ${await api.engineUpdateOfficial()}.`);
+                } catch (e) {
+                  setUpd(String(e));
+                }
+                setBusy(null);
+                refresh();
+              };
   useEffect(refresh, []);
 
   return (
@@ -404,7 +416,12 @@ function EngineSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
         {!list ? (
           <Loader2 className="h-4 w-4 animate-spin" />
         ) : list.length === 0 ? (
-          <p className="text-sm text-warn">No hay motores instalados.</p>
+          <div className="flex items-center gap-3">
+            <p className="flex-1 text-sm text-warn">No hay motores instalados: sin uno no se pueden cargar modelos.</p>
+            <Button disabled={!!busy} onClick={() => void installOfficial()}>
+              {busy === "update" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Instalar llama.cpp
+            </Button>
+          </div>
         ) : (
           <table className="w-full text-xs">
             <tbody>
@@ -440,21 +457,7 @@ function EngineSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
             <RefreshCw className="h-4 w-4" /> Buscar actualización
           </Button>
           {upd?.startsWith("Hay una versión") && (
-            <Button
-              disabled={!!busy}
-              onClick={async () => {
-                if (!(await ask("Se descargará la última versión oficial de llama.cpp (CPU y CUDA, unos 800 MB) desde GitHub. ¿Continuar?", { ok: "Descargar" }))) return;
-                setBusy("update");
-                toggleLogs();
-                try {
-                  setUpd(`Actualizado a ${await api.engineUpdateOfficial()}.`);
-                } catch (e) {
-                  setUpd(String(e));
-                }
-                setBusy(null);
-                refresh();
-              }}
-            >
+            <Button disabled={!!busy} onClick={() => void installOfficial()}>
               <Download className="h-4 w-4" /> Actualizar llama.cpp
             </Button>
           )}

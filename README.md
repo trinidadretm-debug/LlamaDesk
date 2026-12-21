@@ -50,11 +50,11 @@ npm run tauri dev
 ## Instalador
 
 ```powershell
-./scripts/build-installer.ps1       # NSIS con todos los motores (CUDA + CPU, ambos motores)
-./scripts/build-installer.ps1 -Lite # sin motores (comprueba el objetivo de < 15 MB)
+./scripts/build-installer.ps1       # instalador + paquete con todos los motores
+./scripts/build-installer.ps1 -Lite # solo el instalador
 ```
 
-El resultado queda en `src-tauri/target/release/bundle/nsis/`. **Limitación conocida:** el instalador completo aún no se puede generar: los motores suman unos 2,7 GB y tanto NSIS como MSI tienen un límite de 2 GB. De momento usa `-Lite` y distribuye los motores aparte. El runtime de CUDA va en `engine/cuda-runtime`, compartido por los dos motores: el usuario solo necesita el **driver de NVIDIA**. Si CUDA no arranca (driver antiguo, DLL ausente), la app usa CPU y lo avisa.
+El resultado queda en `dist-installer/`: `LlamaDesk_x.y.z_x64-setup.exe` (~6 MB) y `LlamaDesk-motores.zip`. Van separados porque NSIS no admite más de 2 GB. **Deja los dos en la misma carpeta**: el instalador comprueba el SHA256 del paquete y lo instala. Sin él, la app ofrece descargar llama.cpp en Configuración → Motor. El usuario solo necesita el **driver de NVIDIA**; si CUDA no arranca, se usa la CPU y se avisa. Al desinstalar no se tocan los modelos.
 
 ## Perfil «Ultron»
 

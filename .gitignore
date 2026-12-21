@@ -37,3 +37,5 @@ src-tauri/binaries/engine/**
 /dist/
 src-tauri/target/
 *.part
+dist-installer/
+src-tauri/installer/engines-hash.nsh
