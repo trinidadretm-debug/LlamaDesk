@@ -1,0 +1,31 @@
+﻿{
+    "tag":  "b13574",
+    "cuda":  "12.4",
+    "fetched":  "2026-12-21T13:22:33",
+    "assets":  [
+                   {
+                       "kind":  "cpu",
+                       "name":  "llama-b13574-bin-win-cpu-x64.zip",
+                       "size":  27741246,
+                       "sha256":  "26b9d907cc7c643cbc8d55c53f03a3c13179c8adb03f72fc4e6652d6b7cb95fd"
+                   },
+                   {
+                       "kind":  "cuda",
+                       "name":  "llama-b13574-bin-win-cuda-12.4-x64.zip",
+                       "size":  407683814,
+                       "sha256":  "b1d34cc0eee1f5bb533d4d336e05354db1000a710dac11818914f494247005d8"
+                   },
+                   {
+                       "kind":  "cuda",
+                       "name":  "cudart-llama-bin-win-cuda-12.4-x64.zip",
+                       "size":  391443627,
+                       "sha256":  "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+                   }
+               ],
+    "ik":  {
+               "repo":  "https://github.com/ikawrakow/ik_llama.cpp",
+               "commit":  "cbccaf356e139553a06ad11f0ff22e77378ab524",
+               "built":  "2026-12-21T15:39:08",
+               "variants":  ["cuda", "cpu"]
+           }
+}

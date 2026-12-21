@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- La L de LlamaDesk es una llama: el cuello es el palo y el cuerpo, la base. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c98ff"/><stop offset="1" stop-color="#0f4fd6"/></linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <g fill="#fff" transform="translate(-34 16)">
+    <!-- orejas -->
+    <path d="M318 300 C292 224 300 150 340 118 C366 158 380 214 384 290 Z"/>
+    <path d="M404 286 C398 214 420 150 466 126 C484 174 480 236 456 304 Z"/>
+    <!-- cabeza, cuello y cuerpo -->
+    <path d="M300 356 C300 292 340 262 400 262 C448 262 478 276 508 304 L612 338 C646 350 660 372 656 402 C652 436 626 450 590 450 H500 C480 450 470 462 470 482 V640 H706 C730 640 744 630 752 610 C762 586 800 592 800 622 V800 C800 842 774 868 732 868 H368 C326 868 300 842 300 800 Z"/>
+  </g>
+  <circle cx="428" cy="372" r="27" fill="#1557dc"/>
+</svg>

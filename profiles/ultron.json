@@ -1,0 +1,47 @@
+{
+  "name": "Ultron",
+  "recommended": true,
+  "description": "Perfil predeterminado: ik_llama.cpp, reparto automático GPU/RAM, KV q8_0 y herramientas de internet activadas.",
+  "engine": {
+    "default": "ik",
+    "fallback": "official",
+    "backend": "auto"
+  },
+  "load": {
+    "ctxSize": 8192,
+    "ctxMax": 32768,
+    "gpuLayers": "auto",
+    "flashAttn": "auto",
+    "cacheTypeK": "q8_0",
+    "cacheTypeV": "q8_0",
+    "batch": 2048,
+    "ubatch": 512,
+    "ubatchMoe": 1024,
+    "parallel": 1,
+    "parallelServer": 2,
+    "jinja": true,
+    "mmap": true,
+    "mlock": false,
+    "priority": 2,
+    "ik": {
+      "fusedMoe": true,
+      "runTimeRepack": false,
+      "runTimeRepackMoe": true
+    }
+  },
+  "sampling": {
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "top_k": 40,
+    "min_p": 0.05,
+    "repeat_penalty": 1.05,
+    "useModelDefaults": true
+  },
+  "tools": {
+    "enabled": true,
+    "webSearch": true,
+    "fetchUrl": true,
+    "dateTime": true,
+    "maxRounds": 6
+  }
+}
