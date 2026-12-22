@@ -368,6 +368,7 @@ export interface InstalledEngine {
 export interface BenchResult {
   label: string;
   genTps: number;
+  seconds: number;
   promptTps: number;
   ok: boolean;
   error: string | null;

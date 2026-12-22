@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Cpu, Download, FolderOpen, Gauge, Hammer, Image as ImageIcon, Layers, Loader2, Plus, RefreshCw, Save, Settings2, SlidersHorizontal, Trash2, Upload, Wrench, Zap } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { api, type AppSettings, type BenchResult, type CpuTopology, type Estimate, type InstalledEngine, type LoadParams, type ModelInfo, type Sampling } from "@/lib/api";
+import { api, type AppSettings, type BenchResult, type CpuTopology, type EngineKind, type Estimate, type InstalledEngine, type LoadParams, type ModelInfo, type Sampling } from "@/lib/api";
 import { useEngine } from "@/stores/engine";
 import { useUi } from "@/stores/ui";
 import { Button } from "@/components/ui/button";
@@ -58,10 +58,17 @@ function LoadSection() {
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
   const [flags, setFlags] = useState<string[]>([]);
+  /** Motor fijado para este modelo (null = el predeterminado). */
+  const [eng, setEng] = useState<EngineKind | null>(null);
+  const [origEng, setOrigEng] = useState<EngineKind | null>(null);
   const timer = useRef(0);
 
   useEffect(() => {
     if (!model) return;
+    void api.profileGet(model).then((r) => {
+      setEng(r.engine);
+      setOrigEng(r.engine);
+    });
     void api.modelEstimate(model).then((r) => {
       setOrig(r.params);
       setP(r.params);
@@ -86,6 +93,7 @@ function LoadSection() {
     timer.current = window.setTimeout(() => void api.modelEstimate(model, next).then((r) => setEst(r.estimate)), 200);
   };
   const changed = RELOAD_KEYS.filter((k) => JSON.stringify(p[k]) !== JSON.stringify(orig[k]));
+  const engChanged = eng !== origEng;
   const maxCtx = info?.contextLength ?? 131072;
   const moe = (info?.expertCount ?? 0) > 1;
   const isIk = (state?.engine ?? settings?.engine) === "ik";
@@ -127,6 +135,16 @@ function LoadSection() {
             <p className="mt-1 text-muted">{est.message}</p>
           </div>
         )}
+      </Box>
+
+      <Box title="Motor para este modelo" desc="Predeterminado: el general de la app. Compáralos en Reparto GPU/RAM → Comparar motores.">
+        <div className="grid max-w-lg grid-cols-3 gap-1 rounded-md bg-panel p-1">
+          {([[null, "Predeterminado"], ["ik", "ik_llama.cpp"], ["official", "llama.cpp oficial"]] as const).map(([k, l]) => (
+            <button key={l} disabled={k === "official" && info?.ikOnly} onClick={() => setEng(k)} className={cn("rounded px-2 py-1.5 text-xs disabled:opacity-40", eng === k ? "bg-accent text-accent-fg" : "text-muted hover:text-fg")}>
+              {l}
+            </button>
+          ))}
+        </div>
       </Box>
 
       <Box title="Memoria y atención">
@@ -240,16 +258,23 @@ function LoadSection() {
 
       <div className="sticky bottom-0 flex items-center gap-3 rounded-lg border border-border bg-panel p-3">
         <span className="flex-1 text-xs text-muted">
-          {changed.length ? `Requieren recargar el modelo: ${changed.join(", ")}. El muestreo se aplica sin recargar.` : "Sin cambios pendientes."}
+          {changed.length || engChanged ? `Requieren recargar el modelo: ${[...(engChanged ? ["motor"] : []), ...changed].join(", ")}. El muestreo se aplica sin recargar.` : "Sin cambios pendientes."}
         </span>
-        <Button variant="ghost" disabled={!changed.length} onClick={() => setP(orig)}>
+        <Button variant="ghost" disabled={!changed.length && !engChanged}
+          onClick={() => {
+            setP(orig);
+            setEng(origEng);
+          }}
+       >
           Descartar
         </Button>
         <Button
-          disabled={!changed.length || state?.status === "loading"}
+          disabled={(!changed.length && !engChanged) || state?.status === "loading"}
           onClick={async () => {
-            await load({ model, params: p, engine: state?.engine ?? undefined });
+            if (engChanged) await api.profileSet(model, { ...(await api.profileGet(model)), engine: eng });
+            await load({ model, params: p, engine: eng ?? undefined });
             setOrig(p);
+            setOrigEng(eng);
           }}
         >
           <RefreshCw className="h-4 w-4" /> Aplicar y recargar modelo
@@ -310,7 +335,7 @@ function SplitSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSettin
         </div>
       </Box>
 
-      <Box title="Optimizar con pruebas reales" desc="Cada prueba carga el modelo con varias opciones, mide (prompt de 512 tokens + 128 generados) y se queda con la más rápida para este modelo.">
+      <Box title="Optimizar con pruebas reales" desc="Cada prueba carga el modelo con varias opciones, mide (leer 2000 tokens y generar 128) y se queda con la más rápida en conjunto para este modelo: leer 2000 y escribir 400.">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!ready || bench?.running} onClick={() => void run("moe")} title="Solo modelos MoE">
             <Zap className="h-4 w-4" /> Optimizar velocidad (MoE)
@@ -342,7 +367,7 @@ function SplitSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSettin
                 </thead>
                 <tbody className="font-mono">
                   {bench.results.map((r) => {
-                    const best = r.ok && r.genTps === Math.max(...bench.results!.filter((x) => x.ok).map((x) => x.genTps));
+                    const best = r.ok && r.seconds === Math.min(...bench.results!.filter((x) => x.ok).map((x) => x.seconds));
                     return (
                       <tr key={r.label} className={best ? "text-ok" : r.ok ? "" : "text-danger"}>
                         <td>{r.label}{best ? " ★ guardado" : ""}</td>

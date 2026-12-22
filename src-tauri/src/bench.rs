@@ -1,4 +1,4 @@
-//! Benchmarks cortos sobre el motor cargado (prompt ~512 tokens + 128 generados) y
+//! Benchmarks cortos sobre el motor cargado (prompt ~2000 tokens + 128 generados) y
 //! optimizadores que prueban variantes y se quedan con la más rápida:
 //! - "moe":     3–4 valores de --n-cpu-moe alrededor del óptimo
 //! - "threads": 3–4 valores de -t
@@ -24,17 +24,34 @@ pub struct BenchResult {
     pub label: String,
     pub gen_tps: f64,
     pub prompt_tps: f64,
+    /// Segundos de un uso típico (leer 2000 tokens y escribir 400): decide el ganador.
+    pub seconds: f64,
     pub ok: bool,
     pub error: Option<String>,
+}
+
+impl BenchResult {
+    fn ok(label: &str, gen_tps: f64, prompt_tps: f64) -> Self {
+        let seconds = 2000.0 / prompt_tps.max(0.1) + 400.0 / gen_tps.max(0.1);
+        Self { label: label.into(), gen_tps, prompt_tps, seconds: (seconds * 10.0).round() / 10.0, ok: true, error: None }
+    }
+    fn failed(label: &str, e: impl ToString) -> Self {
+        Self { label: label.into(), gen_tps: 0.0, prompt_tps: 0.0, seconds: 0.0, ok: false, error: Some(e.to_string()) }
+    }
+}
+
+/// La opción más rápida en conjunto, no solo escribiendo.
+fn best_of(results: &[BenchResult]) -> Option<usize> {
+    results.iter().enumerate().filter(|(_, r)| r.ok).min_by(|a, b| a.1.seconds.total_cmp(&b.1.seconds)).map(|(i, _)| i)
 }
 
 /// Mide la velocidad del modelo cargado.
 pub async fn run_once(engine: &EngineManager) -> AppResult<(f64, f64)> {
     let base = engine.base_url().ok_or_else(|| AppError::msg("No hay ningún modelo cargado."))?;
-    // ~512 tokens de prompt variados (sin caché para medir el procesamiento real).
+    // ~2000 tokens de prompt variados (sin caché para medir el procesamiento real).
     let mut prompt = String::from("Resume el siguiente texto en una frase.\n\n");
     let words = ["modelo", "lenguaje", "memoria", "contexto", "tarjeta", "gráfica", "procesador", "velocidad", "tokens", "capas", "expertos", "atención"];
-    for i in 0..430 {
+    for i in 0..1700 {
         prompt.push_str(words[(i * 7 + i / 3) % words.len()]);
         prompt.push(if i % 13 == 12 { '.' } else { ' ' });
     }
@@ -98,7 +115,13 @@ pub async fn optimize(app: &AppHandle, db: &Arc<Db>, engine: &Arc<EngineManager>
         }
         "engines" => {
             for k in [EngineKind::Ik, EngineKind::Official] {
-                variants.push((k.label().to_string(), params.clone(), EnginePrefs { engine: k, backend: prefs.backend }));
+                let pr = EnginePrefs { engine: k, backend: prefs.backend };
+                variants.push((k.label().to_string(), params.clone(), pr));
+                // Con expertos en RAM, un micro-batch mayor acelera mucho la lectura en llama.cpp oficial.
+                if k == EngineKind::Official && info.as_ref().is_some_and(|i| i.is_moe()) && params.ubatch.unwrap_or(512) < 2048 {
+                    let p = LoadParams { ubatch: Some(2048), batch: Some(params.batch.unwrap_or(2048).max(2048)), ..params.clone() };
+                    variants.push((format!("{} · -ub 2048", k.label()), p, pr));
+                }
             }
         }
         _ => return Err(AppError::msg("Tipo de prueba desconocido")),
@@ -110,17 +133,17 @@ pub async fn optimize(app: &AppHandle, db: &Arc<Db>, engine: &Arc<EngineManager>
         let _ = app.emit("bench://progress", json!({ "step": i + 1, "total": total, "label": label }));
         let r = match engine.load(p.clone(), *pr).await {
             Ok(st) if st.engine == Some(pr.engine) || kind != "engines" => match warm_and_run(engine).await {
-                Ok((g, pp)) => BenchResult { label: label.clone(), gen_tps: g, prompt_tps: pp, ok: true, error: None },
-                Err(e) => BenchResult { label: label.clone(), gen_tps: 0.0, prompt_tps: 0.0, ok: false, error: Some(e.to_string()) },
+                Ok((g, pp)) => BenchResult::ok(label, g, pp),
+                Err(e) => BenchResult::failed(label, e),
             },
-            Ok(_) => BenchResult { label: label.clone(), gen_tps: 0.0, prompt_tps: 0.0, ok: false, error: Some("Este motor no pudo cargar el modelo".into()) },
-            Err(e) => BenchResult { label: label.clone(), gen_tps: 0.0, prompt_tps: 0.0, ok: false, error: Some(e.to_string()) },
+            Ok(_) => BenchResult::failed(label, "Este motor no pudo cargar el modelo"),
+            Err(e) => BenchResult::failed(label, e),
         };
         results.push(r);
     }
 
     // Quedarse con el más rápido y guardarlo en el perfil del modelo.
-    let best = results.iter().enumerate().filter(|(_, r)| r.ok).max_by(|a, b| a.1.gen_tps.partial_cmp(&b.1.gen_tps).unwrap()).map(|(i, _)| i);
+    let best = best_of(&results);
     let (bp, bprefs) = match best {
         Some(i) => (variants[i].1.clone(), variants[i].2),
         None => (params.clone(), prefs),
@@ -129,6 +152,10 @@ pub async fn optimize(app: &AppHandle, db: &Arc<Db>, engine: &Arc<EngineManager>
     match kind {
         "engines" => {
             profile.engine = Some(bprefs.engine);
+            let mut saved = profile.params.clone().unwrap_or_else(|| bp.clone());
+            saved.ubatch = bp.ubatch;
+            saved.batch = bp.batch;
+            profile.params = Some(saved);
             for r in &results {
                 profile.bench.insert(r.label.clone(), r.gen_tps);
             }
@@ -148,4 +175,19 @@ pub async fn optimize(app: &AppHandle, db: &Arc<Db>, engine: &Arc<EngineManager>
     let _ = app.emit("bench://progress", json!({ "step": total, "total": total, "label": "Recargando la mejor opción…" }));
     engine.load(bp, bprefs).await?;
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gana_el_mas_rapido_en_conjunto() {
+        // Medido con Qwen4-35B-A3B: ik escribe más rápido, el oficial lee tres veces más deprisa.
+        let r = [BenchResult::ok("ik", 30.0, 372.0), BenchResult::ok("oficial", 25.0, 1100.0), BenchResult::failed("x", "no carga")];
+        assert_eq!(best_of(&r), Some(1));
+        // Si leen igual, decide la escritura.
+        assert_eq!(best_of(&[BenchResult::ok("a", 60.0, 900.0), BenchResult::ok("b", 97.0, 900.0)]), Some(1));
+        assert_eq!(best_of(&[BenchResult::failed("x", "no")]), None);
+    }
 }
