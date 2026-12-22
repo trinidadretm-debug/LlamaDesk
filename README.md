@@ -61,6 +61,10 @@ Cada instalador sube la versión solo; está en `package.json` y de ahí la toma
 
 `profiles/ultron.json` define el perfil predeterminado: llama.cpp oficial, reparto automático, el mayor contexto que quepa (8K–32K), KV `q8_0`, Flash Attention `auto`, `-b 2048 -ub 512` (2048 en MoE), hilos = núcleos físicos (solo P-cores en CPUs híbridas), mmap sí / mlock no, `--jinja`, prioridad alta del motor y herramientas de internet activadas. Edítalo para cambiar los valores.
 
+## Carpeta de los modelos
+
+En Configuración → General (o en Descargar) se elige la carpeta de los modelos de chat y la del modelo de imágenes, en cualquier unidad. Al cambiarla, la app ofrece mover lo que ya hay: copia, comprueba el tamaño, actualiza ajustes y proyectores, y solo entonces borra los originales. Si algo falla, todo sigue en su sitio.
+
 ## Contexto automático
 
 Con «Contexto automático» (Configuración → Contexto y carga, activado por defecto), si una petición no cabe se recarga el modelo con más contexto antes de responder, hasta lo que permita la memoria. Tras 3 minutos en reposo baja si sobra al menos la mitad y se liberan 200 MB o más. Nunca recarga con otra respuesta en marcha. Vale para el chat y para el servidor.

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Cpu, Download, FolderOpen, Gauge, Hammer, Image as ImageIcon, Layers, Loader2, Plus, RefreshCw, Save, Settings2, SlidersHorizontal, Trash2, Upload, Wrench, Zap } from "lucide-react";
+import { Cpu, Download, Gauge, Hammer, Image as ImageIcon, Layers, Loader2, Plus, RefreshCw, Save, Settings2, SlidersHorizontal, Trash2, Upload, Wrench, Zap } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, type AppSettings, type BenchResult, type CpuTopology, type EngineKind, type Estimate, type InstalledEngine, type LoadParams, type ModelInfo, type Sampling } from "@/lib/api";
 import { useEngine } from "@/stores/engine";
 import { useVersion } from "@/lib/version";
+import { FolderPicker } from "@/components/settings/FolderPicker";
 import { useUi } from "@/stores/ui";
 import { Button } from "@/components/ui/button";
 import { ask } from "@/components/ui/dialog";
@@ -625,23 +626,14 @@ function GeneralSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSett
       </Box>
 
       <Box title="Carpetas de modelos" desc="Puedes usar cualquier unidad o carpeta. La de descargas también se escanea.">
-        <Field label="Guardar las descargas en">
-          <div className="flex gap-2">
-            <input readOnly value={s.downloadDir} className={inputCls} />
-            <Button
-              variant="outline"
-              onClick={async () => {
-                const d = await pick("Carpeta donde guardar los modelos descargados");
-                if (d) {
-                  save({ downloadDir: d });
-                  setTimeout(() => void scan(), 300);
-                }
-              }}
-            >
-              <FolderOpen className="h-4 w-4" /> Cambiar…
-            </Button>
-          </div>
+        <Field label="Modelos de chat (aquí se guardan las descargas)">
+          <FolderPicker />
         </Field>
+        <div className="mt-3">
+          <Field label="Modelo de imágenes">
+            <FolderPicker image />
+          </Field>
+        </div>
         <div className="mt-3 space-y-1">
           <div className="text-xs text-muted">Otras carpetas donde buscar modelos</div>
           {s.modelDirs.map((d) => (

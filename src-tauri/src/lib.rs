@@ -13,6 +13,7 @@ mod perf;
 mod secret;
 mod server;
 mod models;
+mod relocate;
 mod settings;
 mod telemetry;
 mod tools;
@@ -369,6 +370,72 @@ async fn image_install(s: S<'_>) -> AppResult<()> {
         engine_admin::install_sd(&s.engine).await?;
     }
     Ok(())
+}
+
+/// Carpeta actual, destino real y archivos del traslado.
+fn move_items(cfg: &AppSettings, image: bool, to: &str) -> AppResult<(std::path::PathBuf, Vec<relocate::Item>)> {
+    use relocate::Kind;
+    if image {
+        let mut dest = cfg.image.clone();
+        dest.image_dir = to.into();
+        let dest = tools::image::preset_dest(&dest);
+        let items = relocate::list(Kind::Image, &tools::image::preset_dest(&cfg.image), &dest)?;
+        return Ok((dest, items));
+    }
+    let dest = std::path::PathBuf::from(to);
+    let items = relocate::list(Kind::Models, std::path::Path::new(&cfg.download_dir), &dest)?;
+    Ok((dest, items))
+}
+
+#[tauri::command]
+async fn models_move_plan(s: S<'_>, image: bool, to: String) -> AppResult<relocate::Plan> {
+    let cfg = AppSettings::load(&s.db)?;
+    let (dest, items) = move_items(&cfg, image, &to)?;
+    Ok(relocate::plan(&items, &dest))
+}
+
+/// Mueve los modelos a otra carpeta y la deja configurada. Devuelve los originales sin borrar.
+#[tauri::command]
+async fn models_move(app: tauri::AppHandle, s: S<'_>, image: bool, to: String) -> AppResult<Vec<String>> {
+    let cfg = AppSettings::load(&s.db)?;
+    let from = if image { tools::image::preset_dest(&cfg.image) } else { std::path::PathBuf::from(&cfg.download_dir) };
+    let (dest, items) = move_items(&cfg, image, &to)?;
+    if s.downloads.list()?.iter().any(|d| d.status != "done" && relocate::is_inside(std::path::Path::new(&d.dest), &from)) {
+        return Err(AppError::msg("Hay descargas sin terminar en esa carpeta: termínalas o cancélalas antes de moverla."));
+    }
+    // Nada puede usar los archivos mientras se mueven.
+    let _image = tools::image::BUSY.try_lock().map_err(|_| AppError::msg("Se está generando una imagen: espera a que termine."))?;
+    let _use = s.engine.usage().try_write_owned().map_err(|_| AppError::msg("El modelo está respondiendo: espera a que termine."))?;
+    let in_use = s.server.state.pool.running().iter().any(|(p, _)| relocate::is_inside(std::path::Path::new(p), &from));
+    if in_use || s.engine.state().model.is_some_and(|m| relocate::is_inside(std::path::Path::new(&m), &from)) {
+        return Err(AppError::msg("Hay un modelo de esa carpeta cargado: expúlsalo antes de moverla."));
+    }
+    let st = s.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        relocate::run(
+            &items,
+            &from,
+            &dest,
+            |p| {
+                let _ = tauri::Emitter::emit(&app, "move://progress", p);
+            },
+            |map| {
+                relocate::update_paths(&st.db, map)?;
+                let mut cfg = AppSettings::load(&st.db)?;
+                if image {
+                    cfg.image.image_dir = to.clone();
+                } else {
+                    for d in cfg.model_dirs.iter_mut().filter(|d| d.eq_ignore_ascii_case(&cfg.download_dir)) {
+                        *d = to.clone();
+                    }
+                    cfg.download_dir = to.clone();
+                }
+                cfg.save(&st.db)
+            },
+        )
+    })
+    .await
+    .map_err(|e| AppError::msg(e.to_string()))?
 }
 
 #[tauri::command]
@@ -761,6 +828,8 @@ pub fn run() {
             cpu_info,
             image_status,
             image_install,
+            models_move_plan,
+            models_move,
             engines_info,
             engine_check_update,
             engine_update_official,

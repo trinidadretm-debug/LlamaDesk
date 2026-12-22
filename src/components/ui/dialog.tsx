@@ -10,6 +10,7 @@ import { inputCls } from "@/components/models/LoadDialog";
 interface Request {
   message: string;
   ok: string;
+  cancel?: string;
   danger?: boolean;
   input?: { value: string; password?: boolean };
   resolve: (v: string | null) => void;
@@ -20,7 +21,8 @@ const useDialog = create<{ queue: Request[] }>(() => ({ queue: [] }));
 const push = (r: Omit<Request, "resolve">) => new Promise<string | null>((resolve) => useDialog.setState((s) => ({ queue: [...s.queue, { ...r, resolve }] })));
 
 /** true solo si se pulsa el botón de aceptar. */
-export const ask = async (message: string, opts: { ok?: string; danger?: boolean } = {}) => (await push({ message, ok: opts.ok ?? "Aceptar", danger: opts.danger })) !== null;
+export const ask = async (message: string, opts: { ok?: string; cancel?: string; danger?: boolean } = {}) =>
+  (await push({ message, ok: opts.ok ?? "Aceptar", cancel: opts.cancel, danger: opts.danger })) !== null;
 
 /** Texto escrito, o null si se cancela. */
 export const askText = (message: string, opts: { value?: string; password?: boolean; ok?: string } = {}) =>
@@ -51,7 +53,7 @@ function Modal({ r }: { r: Request }) {
         {r.input && <input autoFocus type={r.input.password ? "password" : "text"} value={text} onChange={(e) => setText(e.target.value)} className={`${inputCls} mt-3`} />}
         <div className="mt-4 flex justify-end gap-2">
           <Button ref={cancelRef} type="button" variant="ghost" onClick={() => close(null)}>
-            Cancelar
+            {r.cancel ?? "Cancelar"}
           </Button>
           <Button type="submit" variant={r.danger ? "danger" : "default"}>
             {r.ok}

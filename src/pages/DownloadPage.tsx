@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, FolderOpen, Heart, KeyRound, Loader2, Pause, Play, Search, Star, Trash2, TriangleAlert, X } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { api, type NewFile, type DownloadRow, type QuantEntry, type RepoDetail, type RepoSummary } from "@/lib/api";
-import { useEngine } from "@/stores/engine";
 import { useDownloads } from "@/stores/downloads";
 import { Button } from "@/components/ui/button";
 import { ask, askText } from "@/components/ui/dialog";
 import { Chip, FitBadge, fmtCtx, fmtParams } from "@/components/ui/chips";
 import { cn, formatBytes } from "@/lib/utils";
+import { FolderPicker } from "@/components/settings/FolderPicker";
 
 const SORTS = [
   { id: "downloads", label: "Más descargados" },
@@ -22,29 +21,11 @@ const isMoeRepo = (r: RepoSummary) => /a\d+(\.\d+)?b|moe|mixtral|\dx\d+b|gpt-oss
 
 /** Carpeta de descargas: se puede elegir cualquier unidad o carpeta. */
 function DownloadFolder() {
-  const { settings, saveSettings, scan } = useEngine();
-  const dir = settings?.downloadDir ?? "";
   return (
     <div className="flex items-center gap-2 text-xs">
       <FolderOpen className="h-3.5 w-3.5 text-muted" />
       <span className="text-muted">Guardar en:</span>
-      <span className="max-w-[340px] truncate font-mono" title={dir}>
-        {dir || "—"}
-      </span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-6 px-2 text-xs"
-        onClick={async () => {
-          const d = await open({ directory: true, defaultPath: dir || undefined, title: "Carpeta donde guardar los modelos descargados" });
-          if (typeof d === "string") {
-            await saveSettings({ downloadDir: d });
-            void scan();
-          }
-        }}
-      >
-        Cambiar…
-      </Button>
+      <FolderPicker compact />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, inputCls } from "@/components/models/LoadDialog";
 import { useDownloads } from "@/stores/downloads";
 import { cn, formatBytes } from "@/lib/utils";
+import { FolderPicker } from "./FolderPicker";
 
 function PathInput({ value, onChange, directory, filters }: { value: string; onChange: (v: string) => void; directory?: boolean; filters?: { name: string; extensions: string[] }[] }) {
   return (
@@ -137,7 +138,16 @@ export function ImageSettings() {
         </div>
         <p className="mt-2 text-xs text-muted">{BACKENDS.find((b) => b.id === im.backend)?.desc}</p>
 
-        {im.backend === "auto" && <AutoPanel />}
+        {im.backend === "auto" && (
+          <>
+            <AutoPanel key={im.imageDir} />
+            <div className="mt-3 max-w-xl">
+              <Field label="Carpeta del modelo de imágenes">
+                <FolderPicker image />
+              </Field>
+            </div>
+          </>
+        )}
 
         {im.backend !== "none" && (
           <>

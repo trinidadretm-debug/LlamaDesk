@@ -15,6 +15,7 @@ interface EngineStore {
   load: (req: LoadRequest) => Promise<void>;
   stop: () => Promise<void>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  refreshSettings: () => Promise<void>;
 }
 
 let started = false;
@@ -63,6 +64,8 @@ export const useEngine = create<EngineStore>((set, get) => ({
     // El servidor también carga modelos: refrescar el último usado.
     set({ settings: await api.settingsGet() });
   },
+
+  refreshSettings: async () => set({ settings: await api.settingsGet() }),
 
   saveSettings: async (patch) => {
     const cur = get().settings;

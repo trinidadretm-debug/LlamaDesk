@@ -355,7 +355,6 @@ async fn run_backend(http: &reqwest::Client, s: &ImageSettings, engine: Option<&
 /// texto vuelve igualmente.
 pub async fn generate(http: &reqwest::Client, s: &ImageSettings, engine: Option<&Arc<EngineManager>>, r: GenRequest) -> Result<PathBuf, String> {
     // Una imagen cada vez: dos a la vez no caben en la VRAM y se pisarían el cambio de motor.
-    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let out = out_path(&s.output_dir, &r.prompt.split_whitespace().take(5).collect::<Vec<_>>().join("-"));
     std::fs::create_dir_all(&s.output_dir).map_err(|e| format!("No se pudo crear la carpeta de imágenes: {e}"))?;
     let (http, s, engine) = (http.clone(), s.clone(), engine.cloned());
@@ -400,6 +399,9 @@ pub async fn generate(http: &reqwest::Client, s: &ImageSettings, engine: Option<
 pub const SD_TAG: &str = "master-1281-b76a6c3";
 const VAE: &str = "ae.safetensors";
 const TEXT_ENCODER: &str = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+
+/// Una imagen cada vez; también impide mover el modelo mientras se usa.
+pub static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn preset_dir(image_dir: &str) -> PathBuf {
     Path::new(image_dir).join("z-image-turbo")
