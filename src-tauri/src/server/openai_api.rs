@@ -33,7 +33,7 @@ pub async fn models(State(st): State<Arc<GwState>>) -> Json<Value> {
 async fn proxy(st: &Arc<GwState>, caller: &Caller, path: &str, mut body: Value) -> Response {
     let ticket = Ticket::acquire(st, caller, path).await;
     let model = body["model"].as_str().unwrap_or("").to_string();
-    let (engine, base, alias) = match engine_for(st, &model).await {
+    let (engine, _, alias) = match engine_for(st, &model).await {
         Ok(x) => x,
         Err(e) => {
             ticket.set_status(404);
@@ -42,6 +42,12 @@ async fn proxy(st: &Arc<GwState>, caller: &Caller, path: &str, mut body: Value) 
     };
     ticket.set_model(&alias);
     body["model"] = json!(alias);
+    // El puerto puede cambiar si el modelo se recarga con más contexto.
+    let in_use = crate::autoctx::prepare(&engine, &body).await;
+    let Some(base) = engine.base_url() else {
+        ticket.set_status(503);
+        return error_json(StatusCode::SERVICE_UNAVAILABLE, "El modelo no está listo.");
+    };
     let streaming = body["stream"].as_bool().unwrap_or(false);
     if streaming && path.ends_with("chat/completions") {
         body["stream_options"] = json!({ "include_usage": true });
@@ -75,6 +81,7 @@ async fn proxy(st: &Arc<GwState>, caller: &Caller, path: &str, mut body: Value) 
         tail: Arc<Mutex<Vec<u8>>>,
         log: Arc<Mutex<super::RequestLog>>,
         _ticket: Ticket,
+        _in_use: crate::autoctx::InUse,
     }
     impl Drop for Finish {
         fn drop(&mut self) {
@@ -96,7 +103,7 @@ async fn proxy(st: &Arc<GwState>, caller: &Caller, path: &str, mut body: Value) 
             }
         }
     }
-    let finish = Finish { tail, log, _ticket: ticket };
+    let finish = Finish { tail, log, _ticket: ticket, _in_use: in_use };
     let stream = stream.map(move |c| {
         let _keep = &finish;
         c

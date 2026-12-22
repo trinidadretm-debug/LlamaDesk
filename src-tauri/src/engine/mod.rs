@@ -111,11 +111,6 @@ pub fn ik_only_quant(file_name: &str) -> bool {
         })
 }
 
-/// GGUF de Unsloth con `_XL` que pueden no funcionar en ik_llama.cpp.
-pub fn ik_risky_quant(file_name: &str) -> bool {
-    file_name.to_ascii_uppercase().contains("_XL")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +204,5 @@ mod tests {
         assert!(ik_only_quant("model-Q4_0_R4.gguf"));
         assert!(!ik_only_quant("model-IQ4_XS.gguf"));
         assert!(!ik_only_quant("model-Q4_K_M.gguf"));
-        assert!(ik_risky_quant("Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf"));
     }
 }

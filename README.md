@@ -60,6 +60,17 @@ El resultado queda en `dist-installer/`: `LlamaDesk_x.y.z_x64-setup.exe` (~6 MB)
 
 `profiles/ultron.json` define el perfil predeterminado: ik_llama.cpp, reparto automático, el mayor contexto que quepa (8K–32K), KV `q8_0`, Flash Attention `auto`, `-b 2048 -ub 512` (1024 en MoE), hilos = núcleos físicos (solo P-cores en CPUs híbridas), mmap sí / mlock no, `--jinja`, prioridad alta del motor y herramientas de internet activadas. Edítalo para cambiar los valores.
 
+## Contexto automático
+
+Con «Contexto automático» (Configuración → Contexto y carga, activado por defecto), si una petición no cabe se recarga el modelo con más contexto antes de responder, hasta lo que permita la memoria. Tras 3 minutos en reposo baja si sobra al menos la mitad y se liberan 200 MB o más. Nunca recarga con otra respuesta en marcha. Vale para el chat y para el servidor.
+
+## Visual Studio y VS Code
+
+Inicia el servidor (pestaña Servidor) y usa el modelo **`auto`**: es siempre el que esté cargado en LlamaDesk y, si no hay ninguno, carga el último usado.
+
+- Visual Studio 2026: Copilot Chat → Add model provider → Ollama, `http://127.0.0.1:11434`.
+- VS Code: «Chat: Manage Language Models» → Custom Endpoint, `http://127.0.0.1:11434/v1/chat/completions`.
+
 ## Imágenes
 
 En Configuración → Imágenes, «Automático» instala en un clic **Z-Image-Turbo** (Apache 2.0) a la medida de tu GPU, con su propio motor (stable-diffusion.cpp). Al pedir una imagen en el chat se libera la GPU, entra el generador y, al terminar, fallar o cancelar, vuelve el modelo de texto. Se guarda en `<usuario>/LlamaDesk/imagen` y los motores del usuario en `<usuario>/LlamaDesk/engine` (tienen prioridad sobre los del instalador).

@@ -168,11 +168,6 @@ function RepoTable({ repo, onClose }: { repo: string; onClose: () => void }) {
                   {withVision && e.mmproj ? ` + ${formatBytes(e.mmproj.size)} proyector ${e.mmproj.kind.toUpperCase()}` : ""}
                 </Chip>
                 {e.quant?.ikOnly && <Chip tone="warn">Solo ik_llama.cpp</Chip>}
-                {e.quant?.unslothDynamic && (
-                  <Chip tone="orange" title="Algunos GGUF de Unsloth con _XL pueden no funcionar en ik_llama.cpp">
-                    _XL · puede fallar en ik
-                  </Chip>
-                )}
                 <FitBadge e={e.estimate} />
               </div>
               {withVision && e.mmprojNote && <p className="mt-1 text-[11px] text-warn">{e.mmprojNote}</p>}

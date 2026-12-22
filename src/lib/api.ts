@@ -30,7 +30,6 @@ export interface LocalModel {
   mmproj: string | null;
   moeHint: boolean;
   ikOnly: boolean;
-  ikRisky: boolean;
 }
 
 export interface ToolSettings {
@@ -93,6 +92,7 @@ export interface AppSettings {
   downloadDir: string;
   telemetryIntervalMs: number;
   splitMode: "auto" | "gpu" | "manual" | "cpu";
+  autoContext: boolean;
   vramMarginMb: number;
   gpuBwGbs: number | null;
   ramBwGbs: number;

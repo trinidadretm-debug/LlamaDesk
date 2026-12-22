@@ -314,7 +314,7 @@ function Composer() {
                 submit();
               }
             }}
-            placeholder={busy && !ready ? "Generando la imagen…" : ready ? "Escribe un mensaje… (Mayús+Intro para salto de línea)" : "Carga un modelo para chatear"}
+            placeholder={busy && !ready ? (engine?.notice ?? "Preparando el modelo…") : ready ? "Escribe un mensaje… (Mayús+Intro para salto de línea)" : "Carga un modelo para chatear"}
             className="max-h-56 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none placeholder:text-muted"
           />
           {busy ? (
@@ -334,8 +334,10 @@ function Composer() {
 
 function ContextWarning() {
   const nCtx = useEngine((s) => s.state?.nCtx ?? 0);
+  const auto = useEngine((s) => s.settings?.autoContext ?? true);
   const { contextUsed, newChat, trimOld } = useChat();
-  if (!nCtx || contextUsed < nCtx * 0.9) return null;
+  // En automático crece solo antes de la siguiente respuesta.
+  if (auto || !nCtx || contextUsed < nCtx * 0.9) return null;
   return (
     <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
       <TriangleAlert className="h-4 w-4 shrink-0 text-warn" />

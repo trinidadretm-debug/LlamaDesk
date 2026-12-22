@@ -56,6 +56,8 @@ pub struct AppSettings {
     pub telemetry_interval_ms: u64,
     /// Reparto GPU/RAM: "auto" | "gpu" | "manual" | "cpu".
     pub split_mode: String,
+    /// El contexto crece y se reduce solo según lo que necesite cada conversación.
+    pub auto_context: bool,
     /// Margen de seguridad de VRAM (MB).
     pub vram_margin_mb: u64,
     /// Ancho de banda de la GPU (GB/s); None = por el nombre de la GPU.
@@ -100,6 +102,7 @@ impl Default for AppSettings {
             download_dir: model_dirs[0].clone(),
             telemetry_interval_ms: 1000,
             split_mode: "auto".into(),
+            auto_context: true,
             vram_margin_mb: 500,
             gpu_bw_gbs: None,
             ram_bw_gbs: 50.0,

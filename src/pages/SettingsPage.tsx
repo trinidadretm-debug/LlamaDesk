@@ -51,7 +51,7 @@ const RELOAD_KEYS: (keyof LoadParams)[] = ["ctxSize", "cacheTypeK", "cacheTypeV"
 
 /** 8.1 Contexto y carga del modelo actual, con medidor en vivo. */
 function LoadSection() {
-  const { state, settings, load } = useEngine();
+  const { state, settings, load, saveSettings } = useEngine();
   const model = state?.model ?? settings?.lastModel ?? null;
   const [orig, setOrig] = useState<LoadParams | null>(null);
   const [p, setP] = useState<LoadParams | null>(null);
@@ -94,6 +94,13 @@ function LoadSection() {
   return (
     <>
       <Box title="Tamaño de contexto" desc={`Modelo: ${model.split(/[\\/]/).pop()} · contexto entrenado ${fmtCtx(info?.contextLength)}`}>
+        <Toggle
+          label="Contexto automático"
+          checked={settings?.autoContext ?? true}
+          onChange={(v) => void saveSettings({ autoContext: v })}
+          hint="Sube solo cuando la conversación lo necesita y baja tras 3 minutos en reposo si sobra. Cada cambio recarga el modelo. El tamaño de abajo es el de partida."
+        />
+        {state?.nCtx && state.nCtx * (p.parallel ?? 1) !== p.ctxSize ? <p className="mb-2 text-xs text-muted">Ahora mismo: {fmtCtx(state.nCtx)}</p> : null}
         <div className="flex items-center gap-3">
           <input type="range" min={1024} max={Math.max(maxCtx, 8192)} step={1024} value={p.ctxSize ?? 8192} onChange={(e) => upd({ ctxSize: Number(e.target.value) })} className="flex-1 accent-[var(--color-accent)]" />
           <input type="number" value={p.ctxSize ?? 8192} onChange={(e) => upd({ ctxSize: Number(e.target.value) })} className={cn(inputCls, "w-28")} />

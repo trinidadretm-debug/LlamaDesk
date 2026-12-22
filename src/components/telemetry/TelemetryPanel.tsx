@@ -157,6 +157,7 @@ export function TelemetryPanel() {
           {engine?.nCpuMoe && <Row k="Expertos en RAM" v={`${engine.nCpuMoe} capas`} />}
           <Row k="KV cache" v={engine?.cacheType ?? "f16"} />
           <Row k="Flash Attention" v={engine?.flashAttn ?? "—"} />
+          <Row k="Visión" v={state?.status === "ready" ? (state.vision ? "activa" : "no") : "—"} />
           <Row k="Motor" v={state?.engine ? `${state.engine === "ik" ? "ik_llama.cpp" : "llama.cpp"} · ${state.backend?.toUpperCase()}` : "—"} />
         </div>
       </Card>

@@ -193,6 +193,7 @@ pub fn start_chat(st: &Arc<GwState>, engine: Arc<EngineManager>, body: Value, se
 
     // Directo a llama-server (las herramientas, si las hay, son del cliente).
     tauri::async_runtime::spawn(async move {
+        let _use = crate::autoctx::prepare(&engine, &body).await;
         let Some(base) = engine.base_url() else {
             let _ = tx.send(Ev::Error("El modelo no está listo.".into())).await;
             return;

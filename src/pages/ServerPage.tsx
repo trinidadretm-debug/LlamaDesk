@@ -61,6 +61,12 @@ const SNIPPETS: { id: string; label: string; make: (url: string, key: string, mo
     make: (u, k, m) => `from langchain_openai import ChatOpenAI\n\nllm = ChatOpenAI(base_url="${u}/v1", api_key="${k}", model="${m}")\nprint(llm.invoke("Hola").content)`,
   },
   {
+    id: "vs",
+    label: "Visual Studio / VS Code",
+    make: (u, k, m) =>
+      `# Modelo «${m}» = el que tengas cargado en LlamaDesk.\n\n# Visual Studio 2026 (Copilot Chat → selector de modelo → Add model provider)\n#   Proveedor: Ollama\n#   Endpoint:  ${u}\n#   Modelo:    ${m}\n\n# VS Code (Ctrl+Mayús+P → «Chat: Manage Language Models» → Custom Endpoint)\n#   URL:     ${u}/v1/chat/completions\n#   API Key: ${k}\n#   Tipo:    Chat Completions\n#   Modelo:  ${m}`,
+  },
+  {
     id: "continue",
     label: "Continue / Cline",
     make: (u, k, m) =>
@@ -138,7 +144,8 @@ export default function ServerPage() {
   const lan = cfg.host === "0.0.0.0";
   const activeKeys = keys.filter((k) => !k.revoked);
   const url = status?.tunnelUrl ?? status?.lanUrl ?? status?.url ?? `http://127.0.0.1:${cfg.port}`;
-  const model = models.find((m) => m.loaded)?.id ?? models[0]?.id ?? "modelo";
+  // «auto» = el modelo cargado en LlamaDesk; el servidor lo ofrece siempre que haya alguno.
+  const model = models.find((m) => m.id === "auto")?.id ?? models[0]?.id ?? "auto";
   const keyText = newKey ?? (activeKeys.length ? `${activeKeys[0].prefix}… (tu clave)` : "sin-clave");
 
   const publish = async (isPublic: boolean) => {

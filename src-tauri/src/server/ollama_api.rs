@@ -80,10 +80,20 @@ pub async fn show(State(st): State<Arc<GwState>>, LooseJson(body): LooseJson) ->
             if crate::loader::find_mmproj(&st.db, &path).is_some() {
                 caps.push("vision");
             }
+            let arch = info.as_ref().map(|i| i.arch.clone()).unwrap_or_else(|| "llama".into());
+            // Los editores llenan todo el contexto que se anuncia: se ofrece uno que responda en un tiempo razonable.
+            let trained = info.as_ref().and_then(|i| i.context_length).unwrap_or(32_768);
+            let current = st.pool.main.state().n_ctx.unwrap_or(0);
+            let auto = crate::settings::AppSettings::load(&st.db).is_ok_and(|c| c.auto_context);
+            let ctx = if auto || current == 0 { trained.min(65_536).max(current) } else { current };
+            let mut model_info = json!({ "general.architecture": arch, "general.basename": crate::engine::sidecar::model_alias(&path), "context_length": ctx });
+            model_info[format!("{arch}.context_length")] = json!(ctx);
+            let mut det = details(&crate::engine::sidecar::model_alias(&path));
+            det["family"] = json!(arch);
             Json(json!({
                 "modelfile": "", "parameters": "", "template": "",
-                "details": details(name),
-                "model_info": { "general.architecture": info.as_ref().map(|i| i.arch.clone()), "context_length": info.as_ref().and_then(|i| i.context_length) },
+                "details": det,
+                "model_info": model_info,
                 "capabilities": caps,
             }))
             .into_response()

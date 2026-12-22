@@ -1,3 +1,4 @@
+mod autoctx;
 mod chat;
 mod bench;
 mod db;
@@ -81,7 +82,9 @@ async fn engine_flags(s: S<'_>, engine: EngineKind) -> AppResult<Vec<String>> {
 
 #[tauri::command]
 async fn engine_load(s: S<'_>, req: LoadRequest) -> AppResult<EngineState> {
-    let opts = loader::LoadOptions { model: req.model.clone(), parallel: None, params: req.params, engine: req.engine, backend: req.backend, no_vision: req.no_vision };
+    let opts = loader::LoadOptions { model: req.model.clone(), parallel: None, params: req.params, engine: req.engine, backend: req.backend, no_vision: req.no_vision, ctx: None };
+    let _use = s.engine.usage().read_owned().await;
+    s.engine.clear_use();
     let st = loader::smart_load(&s.db, &s.telemetry, &s.engine, opts).await?;
     let mut cfg = AppSettings::load(&s.db)?;
     cfg.last_model = Some(req.model);
@@ -379,6 +382,7 @@ async fn cpu_info() -> AppResult<perf::CpuTopology> {
 
 #[tauri::command]
 async fn engine_stop(s: S<'_>) -> AppResult<()> {
+    let _use = s.engine.usage().read_owned().await;
     s.engine.stop().await;
     Ok(())
 }
@@ -676,6 +680,7 @@ pub fn run() {
             let server = server::Server::new(app.handle().clone(), db.clone(), pool);
             let state = Arc::new(AppState { db: db.clone(), downloads, engine, streams: Streams::default(), telemetry, server });
             app.manage(state.clone());
+            autoctx::spawn_idle_shrink(state.engine.clone());
 
             // Ventana (no en modo --headless; oculta si arrancó con Windows).
             let args = cli_args();

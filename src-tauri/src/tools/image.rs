@@ -363,6 +363,11 @@ pub async fn generate(http: &reqwest::Client, s: &ImageSettings, engine: Option<
     let (_alive, cancelled) = tokio::sync::oneshot::channel::<()>();
     let task = tauri::async_runtime::spawn(async move {
         let _turn = BUSY.lock().await;
+        // Sin cambios de contexto mientras el generador ocupa la GPU.
+        let _use = match &engine {
+            Some(e) => Some(e.usage().read_owned().await),
+            None => None,
+        };
         let mut reload = None;
         if let Some(e) = engine.as_ref().filter(|e| s.free_vram && s.local() && e.base_url().is_some()) {
             reload = e.last_load();

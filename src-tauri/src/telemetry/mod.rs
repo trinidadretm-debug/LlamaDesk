@@ -40,6 +40,8 @@ pub struct HwSnapshot {
     pub gpus: Vec<GpuInfo>,
     pub ram_total: u64,
     pub ram_available: u64,
+    /// RAM de llama-server (se libera al cambiar de modelo).
+    pub engine_ram: u64,
     pub physical_cores: usize,
     pub logical_cores: usize,
 }
@@ -93,6 +95,7 @@ impl Telemetry {
             gpus: gpus.clone(),
             ram_total: cpu.ram_total,
             ram_available: avail,
+            engine_ram: cpu.engine_ram,
             physical_cores: cpu.physical_cores,
             logical_cores: cpu.logical_cores,
         };

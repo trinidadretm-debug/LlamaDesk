@@ -16,7 +16,6 @@ pub struct LocalModel {
     pub mmproj: Option<String>,
     pub moe_hint: bool,
     pub ik_only: bool,
-    pub ik_risky: bool,
 }
 
 /// "-00001-of-00003" → Some((1, 3))
@@ -35,6 +34,25 @@ fn is_aux(name: &str) -> bool {
     l.contains("mmproj") || crate::gguf::is_helper_file(&l)
 }
 
+/// Tamaños que aparecen en un nombre («26b», «a4b», «e4b», «35b»…).
+fn size_tokens(name: &str) -> Vec<String> {
+    name.to_ascii_lowercase()
+        .split(['-', '_', ' '])
+        .filter(|t| {
+            let n = t.strip_prefix(['a', 'e']).unwrap_or(t);
+            n.strip_suffix(['b', 'm']).is_some_and(|d| d.starts_with(|c: char| c.is_ascii_digit()) && d.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Un proyector que indica tamaño («mmproj-gemma-4-26B-A4B…») solo sirve a modelos de ese tamaño.
+pub fn mmproj_fits(mmproj: &Path, model_name: &str) -> bool {
+    let model = size_tokens(model_name);
+    let stem = mmproj.file_stem().and_then(|f| f.to_str()).unwrap_or("");
+    model.is_empty() || size_tokens(stem).iter().all(|t| model.contains(t))
+}
+
 /// Elige el proyector de visión de la carpeta: F16 > BF16 > Q8 > cualquiera.
 pub fn pick_mmproj(dir: &Path, model_name: &str) -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -44,6 +62,7 @@ pub fn pick_mmproj(dir: &Path, model_name: &str) -> Option<PathBuf> {
         .filter(|p| {
             p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
                 && p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.to_ascii_lowercase().contains("mmproj"))
+                && mmproj_fits(p, model_name)
         })
         .collect();
     if cands.is_empty() {
@@ -133,7 +152,6 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<LocalModel>) {
             mmproj: pick_mmproj(dir, &name).map(|m| m.to_string_lossy().into_owned()),
             moe_hint: crate::settings::looks_moe(&name),
             ik_only: crate::engine::ik_only_quant(&fname),
-            ik_risky: crate::engine::ik_risky_quant(&fname),
             dir: dir.to_string_lossy().into_owned(),
             name,
             size,
@@ -170,6 +188,23 @@ mod tests {
         assert!(big_m.moe_hint && big_m.mmproj.is_none());
         let g = m.iter().find(|x| x.name.starts_with("gemma")).unwrap();
         assert!(g.mmproj.as_ref().unwrap().contains("F16") && !g.mmproj.as_ref().unwrap().contains("BF16"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn proyectores_de_varios_modelos_en_una_carpeta() {
+        let dir = std::env::temp_dir().join(format!("llamadesk-mm-{}", crate::db::now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["mmproj-Qwen3.6-35B-A3B-F16.gguf", "mmproj-Qwen4-35B-A3B-BF16.gguf", "mmproj-gemma-4-26B-A4B-it-BF16.gguf"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let pick = |m: &str| pick_mmproj(&dir, m).map(|p| p.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(pick("Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002").as_deref(), Some("mmproj-Qwen4-35B-A3B-BF16.gguf"));
+        assert_eq!(pick("Qwen3.6-35B-A3B-UD-Q3_K_XL").as_deref(), Some("mmproj-Qwen3.6-35B-A3B-F16.gguf"));
+        assert_eq!(pick("gemma-4-26B-A4B-it-UD-Q3_K_XL").as_deref(), Some("mmproj-gemma-4-26B-A4B-it-BF16.gguf"));
+        // El de 26B no vale para el E4B aunque compartan familia.
+        assert_eq!(pick("gemma-4-E4B-it-Q4_K_M"), None);
+        assert!(mmproj_fits(Path::new("mmproj-model-f16.gguf"), "gemma-4-E4B-it-Q4_K_M"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

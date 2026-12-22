@@ -108,6 +108,12 @@ pub struct EngineManager {
     last_failure: Mutex<Option<Failure>>,
     /// Última carga correcta (para expulsar y volver a cargar, p. ej. al generar imágenes).
     last_load: Mutex<Option<(LoadParams, EnginePrefs)>>,
+    /// Lectura = petición en marcha; escritura = recarga por cambio de contexto.
+    usage: Arc<tokio::sync::RwLock<()>>,
+    /// Tokens que pidió la última petición y cuándo.
+    last_use: Mutex<Option<(u64, Instant)>>,
+    /// Aviso que se muestra solo mientras dura la carga.
+    load_note: Mutex<Option<String>>,
     /// Instancias extra del modo servidor: no publican su estado en la interfaz.
     silent: bool,
 }
@@ -170,8 +176,42 @@ impl EngineManager {
             log_tx,
             last_failure: Mutex::new(None),
             last_load: Mutex::new(None),
+            usage: Arc::new(tokio::sync::RwLock::new(())),
+            last_use: Mutex::new(None),
+            load_note: Mutex::new(None),
             silent,
         })
+    }
+
+    pub fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    pub fn usage(&self) -> Arc<tokio::sync::RwLock<()>> {
+        self.usage.clone()
+    }
+
+    pub fn note_use(&self, tokens: u64) {
+        *self.last_use.lock().unwrap() = Some((tokens, Instant::now()));
+    }
+
+    /// Sigue en uso: reinicia el reposo.
+    pub fn touch(&self) {
+        if let Some(u) = self.last_use.lock().unwrap().as_mut() {
+            u.1 = Instant::now();
+        }
+    }
+
+    pub fn clear_use(&self) {
+        *self.last_use.lock().unwrap() = None;
+    }
+
+    pub fn last_use(&self) -> Option<(u64, Duration)> {
+        self.last_use.lock().unwrap().map(|(t, at)| (t, at.elapsed()))
+    }
+
+    pub fn set_load_note(&self, msg: Option<String>) {
+        *self.load_note.lock().unwrap() = msg;
     }
 
     pub fn state(&self) -> EngineState {
@@ -223,6 +263,10 @@ impl EngineManager {
     }
 
     pub fn push_log(&self, line: &str) {
+        // Sin ventana no hay visor de logs: los avisos de la app salen por consola.
+        if std::env::args().any(|a| a == "--headless") {
+            eprintln!("[LlamaDesk] {line}");
+        }
         self.log(line.to_string());
     }
 
@@ -386,11 +430,6 @@ impl EngineManager {
         let mut skip_backend: Vec<(EngineKind, Backend)> = Vec::new();
         let mut skip_engine: Vec<EngineKind> = Vec::new();
 
-        let file = Path::new(&params.model).file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
-        if super::ik_risky_quant(&file) && prefs.engine == EngineKind::Ik {
-            notices.push("Aviso: los GGUF de Unsloth con «_XL» pueden no funcionar en ik_llama.cpp; si falla se usará llama.cpp.".into());
-        }
-
         for (kind, backend, exe) in attempts {
             if skip_engine.contains(&kind) || skip_backend.contains(&(kind, backend)) {
                 continue;
@@ -402,7 +441,10 @@ impl EngineManager {
                     backend: Some(backend),
                     model: Some(params.model.clone()),
                     alias: Some(alias.clone()),
-                    notice: if notices.is_empty() { None } else { Some(notices.join(" · ")) },
+                    notice: {
+                        let all: Vec<String> = self.load_note.lock().unwrap().iter().chain(&notices).cloned().collect();
+                        (!all.is_empty()).then(|| all.join(" · "))
+                    },
                     load_started_ms: Some(now_ms()),
                     ..EngineState::default()
                 };
@@ -424,6 +466,12 @@ impl EngineManager {
 
             match self.try_start(kind, backend, &exe, &flags, &params, &alias).await {
                 Ok(()) => {
+                    if let Some(note) = self.load_note.lock().unwrap().clone() {
+                        // La nota de carga ya no hace falta; los demás avisos se quedan.
+                        self.update(|s| {
+                            s.notice = s.notice.take().map(|n| n.replacen(&note, "", 1).trim_start_matches(" · ").to_string()).filter(|n| !n.is_empty());
+                        });
+                    }
                     *self.last_load.lock().unwrap() = Some((params.clone(), EnginePrefs { engine: kind, backend: Some(backend) }));
                     let state = self.state();
                     return Ok(state);
@@ -604,6 +652,10 @@ impl EngineManager {
         self.update(|s| {
             s.status = Status::Ready;
             s.vision = vision;
+            if params.mmproj.is_some() && !vision {
+                let msg = "El proyector de visión no se activó: el modelo no verá imágenes.";
+                s.notice = Some(s.notice.take().map_or(msg.into(), |n| format!("{n} · {msg}")));
+            }
             s.n_ctx = n_ctx;
             s.error = None;
         });

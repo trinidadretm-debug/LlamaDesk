@@ -128,6 +128,26 @@ pub async fn run(
             body["tools"] = Value::Array(defs.clone());
         }
 
+        // Asegura que quepa (puede recargar el modelo con más contexto) y evita recargas hasta acabar la ronda.
+        let in_use = match &tool_ctx.engine {
+            Some(e) => tokio::select! {
+                g = crate::autoctx::prepare(e, &body) => Some(g),
+                _ = cancel.changed() => {
+                    sink(StreamEvent::Done {
+                        finish_reason: "cancelled".into(),
+                        timings: None,
+                        ttft_ms: ttft,
+                        total_ms: started.elapsed().as_millis() as u64,
+                        prompt_tokens: None,
+                        completion_tokens: None,
+                        cancelled: true,
+                    });
+                    return Ok(());
+                }
+            },
+            None => None,
+        };
+
         // La URL puede cambiar entre rondas (p. ej. el modelo se recargó tras generar una imagen).
         let base = base_url().ok_or_else(|| AppError::msg("El modelo de texto no está cargado."))?;
         let resp = http
@@ -249,6 +269,7 @@ pub async fn run(
             return Ok(());
         }
 
+        drop(in_use);
         // El modelo pidió herramientas: ejecutarlas y volver a preguntar con los resultados.
         let tool_calls: Vec<Value> = calls
             .iter()

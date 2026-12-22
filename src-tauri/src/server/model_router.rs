@@ -18,6 +18,14 @@ use crate::telemetry::Telemetry;
 
 use super::ServerSettings;
 
+/// Modelo virtual: el que esté cargado en LlamaDesk.
+pub const AUTO: &str = "auto";
+
+fn is_auto(name: &str) -> bool {
+    let n = name.trim().trim_end_matches(":latest");
+    n.is_empty() || [AUTO, "default", "llamadesk"].iter().any(|a| n.eq_ignore_ascii_case(a))
+}
+
 pub struct Pool {
     app: AppHandle,
     db: Arc<Db>,
@@ -85,7 +93,31 @@ impl Pool {
                 out.insert(0, ServedModel { id: alias.clone(), path: m.path.clone(), size: m.size, loaded: loaded.contains(&m.path.to_lowercase()), vision: m.mmproj.is_some(), alias_of: Some(m.name.clone()) });
             }
         }
+        // El primero: los editores y agentes pueden dejarlo fijo y usar siempre el modelo cargado.
+        if let Some(path) = self.auto_model(srv) {
+            let info = models.iter().find(|m| m.path.eq_ignore_ascii_case(&path));
+            out.insert(0, ServedModel {
+                id: AUTO.into(),
+                size: info.map_or(0, |m| m.size),
+                loaded: loaded.contains(&path.to_lowercase()),
+                vision: info.is_some_and(|m| m.mmproj.is_some()),
+                alias_of: Some(crate::engine::sidecar::model_alias(&path)),
+                path,
+            });
+        }
         out
+    }
+
+    /// Modelo de «auto»: el cargado (o en carga) › el último usado en esta sesión › el
+    /// predeterminado del servidor › el último cargado en la app.
+    fn auto_model(&self, srv: &ServerSettings) -> Option<String> {
+        self.main
+            .state()
+            .model
+            .or_else(|| self.main.last_load().map(|(p, _)| p.model))
+            .or_else(|| srv.default_model.as_deref().filter(|d| !is_auto(d)).and_then(|d| self.resolve(srv, d).ok()))
+            .or_else(|| AppSettings::load(&self.db).ok().and_then(|s| s.last_model))
+            .filter(|m| std::path::Path::new(m).is_file())
     }
 
     fn resolve_local<'a>(&self, name: &str, models: &'a [LocalModel]) -> Option<&'a LocalModel> {
@@ -100,14 +132,8 @@ impl Pool {
     /// Ruta del modelo pedido (alias › nombre › ruta); vacío = el cargado o el predeterminado.
     pub fn resolve(&self, srv: &ServerSettings, requested: &str) -> AppResult<String> {
         let req = requested.trim();
-        if req.is_empty() || req == "default" {
-            if let Some(m) = self.main.state().model.filter(|_| self.main.state().status == Status::Ready) {
-                return Ok(m);
-            }
-            if let Some(d) = &srv.default_model {
-                return self.resolve(srv, d);
-            }
-            return Err(AppError::msg("No se indicó «model» y no hay ningún modelo cargado."));
+        if is_auto(req) {
+            return self.auto_model(srv).ok_or_else(|| AppError::msg("No hay ningún modelo cargado: carga uno en LlamaDesk."));
         }
         let models = self.local_models();
         let target = srv.aliases.iter().find(|(a, _)| a.eq_ignore_ascii_case(req)).map(|(_, t)| t.as_str()).unwrap_or(req);
@@ -145,10 +171,15 @@ impl Pool {
             return Ok(self.main.clone());
         }
         let par = Some(srv.parallel.max(1));
-        let opts = |m: &str| LoadOptions { model: m.to_string(), parallel: par, params: None, engine: None, backend: None, no_vision: false };
+        let opts = |m: &str| LoadOptions { model: m.to_string(), parallel: par, params: None, engine: None, backend: None, no_vision: false, ctx: None };
         let max = srv.max_models.max(1) as usize;
         if max == 1 {
             // Un solo modelo: se cambia el de la interfaz (como Ollama).
+            // Espera a que acaben las respuestas en marcha (o la imagen, o un cambio de contexto).
+            let _w = self.main.usage().write_owned().await;
+            if ready(&self.main) {
+                return Ok(self.main.clone());
+            }
             loader::smart_load(&self.db, &self.tel, &self.main, opts(path)).await?;
             return Ok(self.main.clone());
         }
@@ -208,5 +239,16 @@ impl Pool {
             }
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_auto;
+
+    #[test]
+    fn nombres_de_auto() {
+        assert!(["", "auto", "Auto", "auto:latest", "default", "llamadesk"].iter().all(|n| is_auto(n)));
+        assert!(!is_auto("autocoder-7b") && !is_auto("gemma"));
     }
 }

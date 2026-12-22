@@ -63,6 +63,7 @@ async fn warm_and_run(engine: &EngineManager) -> AppResult<(f64, f64)> {
 }
 
 pub async fn optimize(app: &AppHandle, db: &Arc<Db>, engine: &Arc<EngineManager>, kind: &str) -> AppResult<Vec<BenchResult>> {
+    let _use = engine.usage().read_owned().await;
     let (params, prefs) = engine.last_load().ok_or_else(|| AppError::msg("Carga primero un modelo."))?;
     let info = loader::model_info(db, &params.model);
     let mut variants: Vec<(String, LoadParams, EnginePrefs)> = Vec::new();

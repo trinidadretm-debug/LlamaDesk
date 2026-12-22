@@ -89,9 +89,6 @@ export function LoadDialog({ path, name, onClose }: { path: string; name: string
                 </button>
               ))}
             </div>
-            {info?.unslothDynamic && engine === "ik" && (
-              <p className="text-xs text-warn">Este GGUF de Unsloth («_XL») puede no funcionar en ik_llama.cpp; si falla se cargará con llama.cpp oficial.</p>
-            )}
 
             <Field label="Tamaño de contexto (-c)" hint={`máximo entrenado: ${fmtCtx(info?.contextLength)}`}>
               <div className="flex items-center gap-2">
@@ -187,7 +184,7 @@ export function LoadDialog({ path, name, onClose }: { path: string; name: string
                 onChange={(e) => update({ mmproj: e.target.checked ? origMmproj : null })}
                 className="accent-[var(--color-accent)]"
               />
-              Visión (proyector mmproj){origMmproj ? "" : " — no hay proyector para este modelo"}
+              Visión (proyector mmproj){origMmproj ? `: ${origMmproj.split(/[\\/]/).pop()}` : " — no hay proyector para este modelo"}
             </label>
 
             <div className="flex justify-end gap-2 pt-2">

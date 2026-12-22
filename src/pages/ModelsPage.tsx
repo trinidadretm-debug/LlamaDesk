@@ -136,11 +136,6 @@ export default function ModelsPage() {
                       )}
                       {i?.supportsThinking && <Chip title="Modelo con razonamiento">🧠 Razona</Chip>}
                       {(i?.ikOnly ?? m.ikOnly) && <Chip tone="warn">Solo ik_llama.cpp</Chip>}
-                      {(i?.unslothDynamic ?? m.ikRisky) && (
-                        <Chip tone="orange" title="Los GGUF de Unsloth con _XL pueden no funcionar en ik_llama.cpp">
-                          _XL · ojo con ik
-                        </Chip>
-                      )}
                       <FitBadge e={d?.estimate} />
                     </div>
                   </div>

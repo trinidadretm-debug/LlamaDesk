@@ -83,6 +83,8 @@ pub struct HwView {
 }
 
 pub fn hw_view(tel: &Telemetry, engine: &EngineManager) -> HwView {
+    // Lectura fresca: con la ventana oculta la telemetría no se actualiza.
+    tel.read_hw(&engine.pids());
     let snap = tel.snapshot();
     let g = snap.gpus.first();
     // La VRAM del modelo cargado ahora se liberará al cambiarlo: no cuenta como "de otros".
@@ -90,7 +92,8 @@ pub fn hw_view(tel: &Telemetry, engine: &EngineManager) -> HwView {
     HwView {
         vram_total: g.map(|g| g.vram_total).unwrap_or(0),
         vram_used_others: g.map(|g| g.vram_used.saturating_sub(mine)).unwrap_or(0),
-        ram_available: snap.ram_available,
+        // Igual con la RAM que ocupa el modelo cargado.
+        ram_available: (snap.ram_available + snap.engine_ram).min(snap.ram_total),
         gpu_name: g.map(|g| g.name.clone()).unwrap_or_default(),
     }
 }
@@ -123,7 +126,10 @@ pub fn initial_params(db: &Db, cfg: &AppSettings, hw: &HwView, model: &str, info
         p.model = model.to_string();
         if no_vision || profile.no_vision {
             p.mmproj = None;
-        } else if p.mmproj.as_ref().is_none_or(|m| !Path::new(m).is_file()) {
+        } else if p.mmproj.as_ref().is_none_or(|m| {
+            let name = Path::new(model).file_stem().and_then(|f| f.to_str()).unwrap_or("");
+            !Path::new(m).is_file() || !crate::models::mmproj_fits(Path::new(m), name)
+        }) {
             p.mmproj = find_mmproj(db, model);
         }
         return p;
@@ -183,6 +189,8 @@ pub struct LoadOptions {
     pub engine: Option<EngineKind>,
     pub backend: Option<Backend>,
     pub no_vision: bool,
+    /// Contexto solo para esta carga (contexto automático); el del perfil no cambia.
+    pub ctx: Option<u32>,
 }
 
 pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, opts: LoadOptions) -> AppResult<EngineState> {
@@ -199,6 +207,10 @@ pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, o
     // Los slots del modo servidor valen solo para esta carga: en el perfil quedan los del usuario
     // (si se guardaran, el chat se quedaría con el contexto dividido).
     let user_parallel = p.parallel;
+    let user_ctx = p.ctx_size;
+    if opts.ctx.is_some() {
+        p.ctx_size = opts.ctx;
+    }
     if let Some(n) = opts.parallel {
         p.parallel = Some(n.max(1));
     }
@@ -312,6 +324,7 @@ pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, o
     }
     let mut saved = p.clone();
     saved.parallel = user_parallel;
+    saved.ctx_size = user_ctx;
     if auto {
         // En el perfil se guarda "automático": el reparto va en `splits`.
         saved.gpu_layers = "auto".into();
