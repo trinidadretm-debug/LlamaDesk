@@ -182,6 +182,49 @@ pub fn port_free(host: &str, port: u16) -> bool {
     std::net::TcpListener::bind((host, port)).is_ok()
 }
 
+/// Programa que escucha en un puerto local (p. ej. «ollama.exe»), para explicar por qué está ocupado.
+#[cfg(windows)]
+pub fn port_owner(port: u16) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let run = |exe: &str, args: &[&str]| std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let pid = listening_pid(&run("netstat", &["-ano", "-p", "TCP"])?, port)?;
+    let csv = run("tasklist", &["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])?;
+    csv.trim().strip_prefix('"')?.split('"').next().map(String::from)
+}
+
+#[cfg(not(windows))]
+pub fn port_owner(_port: u16) -> Option<String> {
+    None
+}
+
+/// PID de la línea de netstat que escucha en el puerto (sin depender del idioma: el remoto es :0).
+fn listening_pid(netstat: &str, port: u16) -> Option<u32> {
+    netstat.lines().find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.len() >= 5 && f[0] == "TCP" && f[1].ends_with(&format!(":{port}")) && f[2].ends_with(":0")).then(|| f[f.len() - 1].parse().ok())?
+    })
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn pid_que_escucha() {
+        let t = "  Proto  Dirección local   Dirección remota   Estado   PID\n  TCP    127.0.0.1:50000    127.0.0.1:11434    ESTABLISHED     7\n  TCP    127.0.0.1:11434    0.0.0.0:0    LISTENING    28544\n  TCP    127.0.0.1:114340    0.0.0.0:0    LISTENING    9\n";
+        assert_eq!(listening_pid(t, 11434), Some(28544));
+        assert_eq!(listening_pid(t, 1), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nombre_del_programa() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let name = port_owner(l.local_addr().unwrap().port()).unwrap();
+        assert!(name.to_lowercase().ends_with(".exe") && name.to_lowercase().contains("llamadesk"), "{name}");
+    }
+}
+
 impl Server {
     pub fn new(app: AppHandle, db: Arc<Db>, pool: Arc<model_router::Pool>) -> Arc<Self> {
         let s = ServerSettings::load(&db);
@@ -284,7 +327,10 @@ impl Server {
         let addr: SocketAddr = format!("{}:{}", s.host, s.port).parse().map_err(|e| AppError::msg(format!("Dirección inválida: {e}")))?;
         let listener = tokio::net::TcpListener::bind(addr)
             .await
-            .map_err(|e| AppError::msg(format!("No se pudo abrir el puerto {}: {e}. Elige otro puerto.", s.port)))?;
+            .map_err(|e| match port_owner(s.port).filter(|_| e.kind() == std::io::ErrorKind::AddrInUse) {
+                Some(p) => AppError::msg(format!("El puerto {} lo está usando «{p}». Cierra ese programa o elige otro puerto.", s.port)),
+                None => AppError::msg(format!("No se pudo abrir el puerto {}: {e}. Elige otro puerto.", s.port)),
+            })?;
         let addr = listener.local_addr()?;
         let router = gateway::router(self.state.clone());
         let (tx, rx) = oneshot::channel::<()>();

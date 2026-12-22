@@ -613,7 +613,7 @@ impl EngineManager {
                 me.log(format!("llama-server terminó (código {code:?})"));
                 me.update(|s| {
                     s.status = Status::Error;
-                    s.error = Some(format!("El motor se cerró inesperadamente. {}", health::explain(&f)));
+                    s.error = Some(health::explain_crash(&f));
                     s.port = None;
                 });
             }

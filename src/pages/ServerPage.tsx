@@ -101,7 +101,7 @@ export default function ServerPage() {
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelErr, setTunnelErr] = useState<string | null>(null);
   const [snippet, setSnippet] = useState("curl");
-  const [portFree, setPortFree] = useState(true);
+  const [portUser, setPortUser] = useState<string | null>(null);
   const [alias, setAlias] = useState({ name: "", target: "" });
 
   const refreshKeys = () => void api.apiKeysList().then(setKeys);
@@ -122,7 +122,12 @@ export default function ServerPage() {
   }, []);
 
   useEffect(() => {
-    if (cfg && !status?.running) void api.serverPortFree(cfg.host, cfg.port).then(setPortFree);
+    if (!cfg || status?.running) return;
+    // Se repite: el puerto puede quedar libre al cerrar el otro programa.
+    const check = () => void api.serverPortUser(cfg.host, cfg.port).then(setPortUser);
+    check();
+    const t = setInterval(check, 4000);
+    return () => clearInterval(t);
   }, [cfg?.host, cfg?.port, status?.running]);
 
   const perMinute = useMemo(() => {
@@ -180,7 +185,7 @@ export default function ServerPage() {
           <div className="flex items-center gap-4">
             <button
               onClick={() => void toggle()}
-              disabled={busy || (!status?.running && !portFree)}
+              disabled={busy}
               className={cn(
                 "flex h-16 w-16 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50",
                 status?.running ? "border-ok bg-ok/15 text-ok" : "border-border bg-panel text-muted hover:border-accent hover:text-accent",
@@ -206,7 +211,7 @@ export default function ServerPage() {
                   </div>
                 </>
               ) : (
-                <div className="text-xs text-muted">{portFree ? `Puerto ${cfg.port} libre.` : `El puerto ${cfg.port} está ocupado (¿Ollama u otra app?). Elige otro.`}</div>
+                <div className="text-xs text-muted">{portUser ? `El puerto ${cfg.port} lo está usando «${portUser}». Ciérralo o elige otro puerto.` : `Puerto ${cfg.port} libre.`}</div>
               )}
             </div>
           </div>

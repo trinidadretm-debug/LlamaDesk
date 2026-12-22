@@ -305,8 +305,11 @@ async fn server_logs(s: S<'_>) -> AppResult<Vec<server::RequestLog>> {
 }
 
 #[tauri::command]
-async fn server_port_free(host: String, port: u16) -> AppResult<bool> {
-    Ok(server::port_free(&host, port))
+async fn server_port_user(host: String, port: u16) -> AppResult<Option<String>> {
+    // None = libre; si no, el programa que lo usa.
+    tauri::async_runtime::spawn_blocking(move || (!server::port_free(&host, port)).then(|| server::port_owner(port).unwrap_or_else(|| "otro programa".into())))
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))
 }
 
 #[tauri::command]
@@ -718,7 +721,14 @@ pub fn run() {
         .expect("runtime tokio");
     tauri::async_runtime::set(rt.handle().clone());
 
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Al cerrar la ventana con el servidor activo la app sigue en la bandeja: abrirla otra vez debe
+    // mostrar esa misma, no arrancar una segunda que se pelee por el puerto. Las instancias
+    // --headless o con otra carpeta de datos son independientes.
+    if !cli_args().headless && std::env::var_os("LLAMADESK_DATA_DIR").is_none_or(|d| d.is_empty()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    }
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
@@ -844,7 +854,7 @@ pub fn run() {
             server_settings_get,
             server_settings_set,
             server_logs,
-            server_port_free,
+            server_port_user,
             api_keys_list,
             api_key_create,
             api_key_revoke,

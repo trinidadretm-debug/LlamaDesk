@@ -57,6 +57,14 @@ pub fn classify(log: &str, exit_code: Option<i32>) -> Failure {
     Failure::Other
 }
 
+/// Cierre de un motor que ya funcionaba: el modelo es compatible, así que no se culpa al archivo.
+pub fn explain_crash(f: &Failure) -> String {
+    match f {
+        Failure::OutOfMemory => "El motor se cerró por falta de memoria. Reduce el contexto o cierra otros programas y vuelve a cargar el modelo.".into(),
+        _ => "El motor se cerró de repente; puede haberlo cerrado otro programa. Vuelve a cargar el modelo: si usas el servidor, se carga solo con la siguiente petición.".into(),
+    }
+}
+
 /// Mensaje claro en español para cada fallo.
 pub fn explain(f: &Failure) -> &'static str {
     match f {
