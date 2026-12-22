@@ -19,7 +19,7 @@ use flags_detect::EngineFlags;
 pub enum EngineKind {
     /// llama.cpp oficial
     Official,
-    /// ik_llama.cpp (predeterminado)
+    /// ik_llama.cpp (respaldo y cuantizaciones IQ_K)
     Ik,
 }
 

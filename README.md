@@ -2,8 +2,8 @@
 
 App de escritorio para **Windows 10/11** (también compila en Linux) para ejecutar modelos **GGUF** en local, al estilo de LM Studio y Ollama. Interfaz en español, ligera, y con dos motores intercambiables:
 
-- **ik_llama.cpp** (predeterminado): mejor rendimiento en CPU y en modo híbrido GPU + RAM, MoE fusionado, `-rtr`, MLA y cuantizaciones IQ_K.
-- **llama.cpp oficial**: máxima compatibilidad, modelos nuevos y visión. Si un modelo no funciona en ik_llama.cpp, la app usa este automáticamente.
+- **llama.cpp oficial** (predeterminado): lee los mensajes mucho más rápido, carga antes y admite los modelos más nuevos.
+- **ik_llama.cpp** (respaldo): escribe algo más rápido en algunos MoE con expertos en RAM, y es el único para cuantizaciones IQ_K. Entra solo si el oficial no puede con un modelo.
 
 ## Qué incluye
 
@@ -52,13 +52,14 @@ npm run tauri dev
 ```powershell
 ./scripts/build-installer.ps1       # instalador + paquete con todos los motores
 ./scripts/build-installer.ps1 -Lite # solo el instalador
+./scripts/build-installer.ps1 -Bump minor # 0.1.x -> 0.2.0 (por defecto sube 0.1.0 -> 0.1.1)
 ```
 
-El resultado queda en `dist-installer/`: `LlamaDesk_x.y.z_x64-setup.exe` (~6 MB) y `LlamaDesk-motores.zip`. Van separados porque NSIS no admite más de 2 GB. **Deja los dos en la misma carpeta**: el instalador comprueba el SHA256 del paquete y lo instala. Sin él, la app ofrece descargar llama.cpp en Configuración → Motor. El usuario solo necesita el **driver de NVIDIA**; si CUDA no arranca, se usa la CPU y se avisa. Al desinstalar no se tocan los modelos.
+Cada instalador sube la versión solo; está en `package.json` y de ahí la toman la app y el instalador. El resultado queda en `dist-installer/`: `LlamaDesk_x.y.z_x64-setup.exe` (~6 MB) y `LlamaDesk-motores.zip`. Van separados porque NSIS no admite más de 2 GB. **Deja los dos en la misma carpeta**: el instalador comprueba el SHA256 del paquete y lo instala. Sin él, la app ofrece descargar llama.cpp en Configuración → Motor. El usuario solo necesita el **driver de NVIDIA**; si CUDA no arranca, se usa la CPU y se avisa. Al desinstalar no se tocan los modelos.
 
 ## Perfil «Ultron»
 
-`profiles/ultron.json` define el perfil predeterminado: ik_llama.cpp, reparto automático, el mayor contexto que quepa (8K–32K), KV `q8_0`, Flash Attention `auto`, `-b 2048 -ub 512` (1024 en MoE), hilos = núcleos físicos (solo P-cores en CPUs híbridas), mmap sí / mlock no, `--jinja`, prioridad alta del motor y herramientas de internet activadas. Edítalo para cambiar los valores.
+`profiles/ultron.json` define el perfil predeterminado: llama.cpp oficial, reparto automático, el mayor contexto que quepa (8K–32K), KV `q8_0`, Flash Attention `auto`, `-b 2048 -ub 512` (2048 en MoE), hilos = núcleos físicos (solo P-cores en CPUs híbridas), mmap sí / mlock no, `--jinja`, prioridad alta del motor y herramientas de internet activadas. Edítalo para cambiar los valores.
 
 ## Contexto automático
 

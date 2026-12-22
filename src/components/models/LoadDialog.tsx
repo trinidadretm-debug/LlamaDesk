@@ -31,7 +31,7 @@ export function LoadDialog({ path, name, onClose }: { path: string; name: string
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
   const [touched, setTouched] = useState(false);
-  const [engine, setEngine] = useState<EngineKind>(settings?.engine ?? "ik");
+  const [engine, setEngine] = useState<EngineKind>(settings?.engine ?? "official");
   const [busy, setBusy] = useState(false);
   const [origMmproj, setOrigMmproj] = useState<string | null>(null);
   const timer = useRef<number>(0);

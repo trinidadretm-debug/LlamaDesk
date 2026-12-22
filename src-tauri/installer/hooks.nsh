@@ -2,6 +2,12 @@
 ; NSIS no puede llevar más de 2 GB dentro, así que los motores (~2,7 GB) van en un .zip aparte.
 ; scripts/build-installer.ps1 genera engines-hash.nsh con el SHA256 del paquete: solo se instala
 ; exactamente el que se creó junto a este instalador.
+!searchparse /file "${TAURIDIR}\..\package.json" `"version": "` APP_VERSION `"`
+Caption "Instalación de LlamaDesk ${APP_VERSION}"
+UninstallCaption "Desinstalación de LlamaDesk ${APP_VERSION}"
+!define MUI_WELCOMEPAGE_TITLE "Bienvenido al instalador de LlamaDesk ${APP_VERSION}"
+!define MUI_FINISHPAGE_TITLE "LlamaDesk ${APP_VERSION} ya está instalado"
+
 !include /NONFATAL "${TAURIDIR}\installer\engines-hash.nsh"
 !define ENGINES_ZIP "LlamaDesk-motores.zip"
 

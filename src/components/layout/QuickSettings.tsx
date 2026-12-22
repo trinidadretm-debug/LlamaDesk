@@ -43,7 +43,7 @@ export function QuickSettings() {
   const setS = (patch: Sampling) => void saveSettings({ sampling: { ...sampling, ...patch } });
   const tools = settings?.tools;
   const setT = (patch: Partial<ToolSettings>) => tools && void saveSettings({ tools: { ...tools, ...patch } });
-  const engine = settings?.engine ?? "ik";
+  const engine = settings?.engine ?? "official";
 
   return (
     <aside className="flex w-[300px] shrink-0 flex-col border-l border-border bg-panel">

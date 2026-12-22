@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, type AppSettings, type BenchResult, type CpuTopology, type EngineKind, type Estimate, type InstalledEngine, type LoadParams, type ModelInfo, type Sampling } from "@/lib/api";
 import { useEngine } from "@/stores/engine";
+import { useVersion } from "@/lib/version";
 import { useUi } from "@/stores/ui";
 import { Button } from "@/components/ui/button";
 import { ask } from "@/components/ui/dialog";
@@ -78,7 +79,7 @@ function LoadSection() {
   }, [model]);
   useEffect(() => {
     void api.enginesInfo().then(async (list) => {
-      const k = state?.engine ?? settings?.engine ?? "ik";
+      const k = state?.engine ?? settings?.engine ?? "official";
       if (list.some((e) => e.kind === k)) setFlags(await import("@tauri-apps/api/core").then((c) => c.invoke<string[]>("engine_flags", { engine: k })));
     });
   }, [state?.engine, settings?.engine]);
@@ -425,7 +426,7 @@ function EngineSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
 
   return (
     <>
-      <Box title="Motor predeterminado" desc="ik_llama.cpp es el predeterminado (mejor en CPU y en GPU+RAM con MoE). Si un modelo no funciona en él, se usa llama.cpp oficial automáticamente. Cada modelo puede tener su propio motor (se guarda en su perfil).">
+      <Box title="Motor predeterminado" desc="llama.cpp oficial es el predeterminado (lee mucho más rápido y carga antes). Si un modelo no funciona en él, se usa ik_llama.cpp automáticamente; las cuantizaciones IQ_K usan siempre ik. Cada modelo puede tener su propio motor (se guarda en su perfil).">
         <div className="grid max-w-md grid-cols-2 gap-1 rounded-md bg-panel p-1">
           {(["ik", "official"] as const).map((k) => (
             <button key={k} onClick={() => save({ engine: k })} className={cn("rounded px-2 py-1.5 text-xs", s.engine === k ? "bg-accent text-accent-fg" : "text-muted hover:text-fg")}>
@@ -609,6 +610,7 @@ function ToolsSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSettin
 }
 
 function GeneralSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => void }) {
+  const version = useVersion();
   const { theme, toggleTheme, toggleLogs } = useUi();
   const scan = useEngine((x) => x.scan);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -618,6 +620,10 @@ function GeneralSection({ s, save }: { s: AppSettings; save: (p: Partial<AppSett
   };
   return (
     <>
+      <Box title={`LlamaDesk ${version}`} desc="Versión instalada. Para actualizar, cierra la app y abre el instalador nuevo: se conservan tus modelos, chats y ajustes.">
+        {null}
+      </Box>
+
       <Box title="Carpetas de modelos" desc="Puedes usar cualquier unidad o carpeta. La de descargas también se escanea.">
         <Field label="Guardar las descargas en">
           <div className="flex gap-2">

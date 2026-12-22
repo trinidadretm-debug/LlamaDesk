@@ -21,6 +21,7 @@ import { useUi, type Tab } from "@/stores/ui";
 import { useEngine } from "@/stores/engine";
 import { Button } from "@/components/ui/button";
 import { cn, formatBytes } from "@/lib/utils";
+import { useVersion } from "@/lib/version";
 import type { EngineStatus } from "@/lib/api";
 
 const TABS: { id: Tab; label: string; icon: typeof MessageSquare }[] = [
@@ -104,6 +105,7 @@ function ModelPicker() {
 }
 
 export function TopBar() {
+  const version = useVersion();
   const { tab, setTab, theme, toggleTheme, toggleTelemetry, toggleQuickSettings, toggleLogs } = useUi();
   const state = useEngine((s) => s.state);
   const status = STATUS[state?.status ?? "stopped"];
@@ -118,6 +120,7 @@ export function TopBar() {
         <div className="mr-2 flex items-center gap-2 font-semibold">
           <img src="/logo.svg" alt="" className="h-7 w-7" />
           <span className="hidden xl:inline">LlamaDesk</span>
+          <span className="hidden text-[10px] font-normal text-muted lg:inline" title={`LlamaDesk ${version}`}>{version && `v${version}`}</span>
         </div>
 
         <nav className="flex items-center gap-1">

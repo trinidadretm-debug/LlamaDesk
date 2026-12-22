@@ -45,7 +45,7 @@ impl Default for ToolSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub model_dirs: Vec<String>,
-    /// Motor general (por defecto ik_llama.cpp).
+    /// Motor general (por defecto llama.cpp oficial).
     pub engine: EngineKind,
     /// None = automático.
     pub backend: Option<Backend>,
@@ -114,7 +114,7 @@ impl Default for AppSettings {
             numa: false,
             tool_rounds_hint: None,
             model_dirs,
-            engine: EngineKind::Ik,
+            engine: EngineKind::Official,
             backend: None,
             last_model: None,
             tools: ToolSettings::default(),
@@ -215,11 +215,11 @@ mod tests {
         let p = ultron_load_params("x.gguf", None, true);
         assert_eq!(p.cache_type_k.as_deref(), Some("q8_0"));
         assert_eq!(p.batch, Some(2048));
-        assert_eq!(p.ubatch, Some(1024));
+        assert_eq!(p.ubatch, Some(2048));
         assert!(p.jinja && p.mmap && !p.mlock);
         assert!(p.ik.run_time_repack);
         let s = AppSettings::default();
-        assert_eq!(s.engine, EngineKind::Ik);
+        assert_eq!(s.engine, EngineKind::Official);
         assert_eq!(s.sampling["temperature"], 0.7);
         assert!(looks_moe("Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf"));
         assert!(!looks_moe("gemma-4-E4B-it-Q4_K_M.gguf"));

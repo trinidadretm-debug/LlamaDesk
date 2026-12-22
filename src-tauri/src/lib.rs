@@ -666,6 +666,9 @@ pub fn run() {
             let db = Arc::new(Db::open(&data.join("llamadesk.db"))?);
             let downloads = hub::downloader::Downloader::new(app.handle().clone(), db.clone());
             let engine = EngineManager::new(app.handle().clone());
+            if let Err(e) = loader::migrate_default_engine(&db) {
+                eprintln!("No se pudo actualizar el motor predeterminado: {e}");
+            }
             let cfg = AppSettings::load(&db).unwrap_or_default();
             // La carpeta de descargas debe existir (el diálogo de abrir archivo parte de ahí).
             let _ = std::fs::create_dir_all(&cfg.download_dir);

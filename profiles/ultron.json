@@ -1,10 +1,10 @@
 {
   "name": "Ultron",
   "recommended": true,
-  "description": "Perfil predeterminado: ik_llama.cpp, reparto automático GPU/RAM, KV q8_0 y herramientas de internet activadas.",
+  "description": "Perfil predeterminado: llama.cpp oficial, reparto automático GPU/RAM, KV q8_0 y herramientas de internet activadas.",
   "engine": {
-    "default": "ik",
-    "fallback": "official",
+    "default": "official",
+    "fallback": "ik",
     "backend": "auto"
   },
   "load": {
@@ -16,7 +16,7 @@
     "cacheTypeV": "q8_0",
     "batch": 2048,
     "ubatch": 512,
-    "ubatchMoe": 1024,
+    "ubatchMoe": 2048,
     "parallel": 1,
     "parallelServer": 2,
     "jinja": true,

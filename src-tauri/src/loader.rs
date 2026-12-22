@@ -54,6 +54,34 @@ pub fn load_profile(db: &Db, model: &str) -> ModelProfile {
     db.get_setting(&profile_key(model)).ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
+/// Una sola vez: pasa a llama.cpp oficial las instalaciones que tenían ik_llama.cpp por defecto.
+/// En MoE sube el micro-batch y olvida los repartos medidos con ik (se vuelven a ajustar solos).
+/// Después el usuario puede elegir ik y se respeta.
+pub fn migrate_default_engine(db: &Db) -> AppResult<()> {
+    const DONE: &str = "migration:official_default";
+    if db.get_setting(DONE)?.is_some() {
+        return Ok(());
+    }
+    if db.get_setting("app")?.is_some() {
+        let mut cfg = AppSettings::load(db)?;
+        cfg.engine = EngineKind::Official;
+        cfg.save(db)?;
+    }
+    let keys: Vec<String> = db.with_conn(|c| c.prepare("SELECT key FROM settings WHERE key LIKE 'profile:%'")?.query_map([], |r| r.get(0))?.collect())?;
+    for k in keys {
+        let Some(mut p) = db.get_setting(&k)?.and_then(|v| serde_json::from_value::<ModelProfile>(v).ok()) else { continue };
+        if p.engine == Some(EngineKind::Ik) {
+            p.engine = None;
+        }
+        p.splits.clear();
+        if let Some(l) = p.params.as_mut().filter(|l| l.ubatch == Some(1024)) {
+            l.ubatch = Some(2048);
+        }
+        db.set_setting(&k, &serde_json::to_value(p)?)?;
+    }
+    db.set_setting(DONE, &Value::Bool(true))
+}
+
 pub fn save_profile(db: &Db, model: &str, p: &ModelProfile) -> AppResult<()> {
     db.set_setting(&profile_key(model), &serde_json::to_value(p)?)
 }
@@ -215,7 +243,7 @@ pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, o
         p.parallel = Some(n.max(1));
     }
 
-    // Motor: el elegido para esta carga › el del perfil del modelo › el general (ik por defecto).
+    // Motor: el elegido para esta carga › el del perfil del modelo › el general (oficial por defecto).
     let mut prefs = EnginePrefs {
         engine: opts.engine.or(profile.engine).unwrap_or(cfg.engine),
         backend: opts.backend.or(profile.backend).or(cfg.backend),
@@ -358,5 +386,26 @@ mod tests {
         assert!(skip_engine_fit(Some(&fit), true));
         assert!(!skip_engine_fit(Some(&propio), true), "respeta el reparto que ya funcionó");
         assert!(!skip_engine_fit(None, false));
+    }
+
+    #[test]
+    fn migra_a_oficial_una_sola_vez() {
+        let f = std::env::temp_dir().join(format!("llamadesk-mig-{}.db", crate::db::now()));
+        {
+            let db = Db::open(&f).unwrap();
+            AppSettings { engine: EngineKind::Ik, ..Default::default() }.save(&db).unwrap();
+            let mut p = ModelProfile { engine: Some(EngineKind::Ik), ..Default::default() };
+            p.params = Some(LoadParams { ubatch: Some(1024), ctx_size: Some(32768), ..Default::default() });
+            save_profile(&db, "m.gguf", &p).unwrap();
+            migrate_default_engine(&db).unwrap();
+            let q = load_profile(&db, "m.gguf");
+            assert_eq!(AppSettings::load(&db).unwrap().engine, EngineKind::Official);
+            assert_eq!((q.engine, q.params.as_ref().unwrap().ubatch, q.params.as_ref().unwrap().ctx_size), (None, Some(2048), Some(32768)));
+            // Si luego el usuario elige ik, no se le cambia otra vez.
+            AppSettings { engine: EngineKind::Ik, ..Default::default() }.save(&db).unwrap();
+            migrate_default_engine(&db).unwrap();
+            assert_eq!(AppSettings::load(&db).unwrap().engine, EngineKind::Ik);
+        }
+        let _ = std::fs::remove_file(f);
     }
 }

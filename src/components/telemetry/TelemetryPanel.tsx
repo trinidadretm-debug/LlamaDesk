@@ -8,6 +8,7 @@ import { useEngine } from "@/stores/engine";
 import { useChat } from "@/stores/chat";
 import { Sparkline } from "./Sparkline";
 import { cn, formatBytes } from "@/lib/utils";
+import { useVersion } from "@/lib/version";
 
 function Card({ title, icon, right, children }: { title: string; icon: ReactNode; right?: ReactNode; children: ReactNode }) {
   return (
@@ -69,6 +70,7 @@ function ServerCard() {
 }
 
 export function TelemetryPanel() {
+  const version = useVersion();
   const { gpus, cpu, inference, engine, hist, init } = useTelemetry();
   const state = useEngine((s) => s.state);
   const lastStats = useChat((s) => s.messages.findLast((m) => m.meta?.stats)?.meta?.stats);
@@ -165,7 +167,7 @@ export function TelemetryPanel() {
       <ServerCard />
 
       <p className="mt-auto font-mono text-[11px] text-muted">
-        LlamaDesk: {cpu ? formatBytes(cpu.appRam, 0) : "—"} · {cpu ? cpu.appCpu.toFixed(1) : "—"} % CPU
+        LlamaDesk {version}: {cpu ? formatBytes(cpu.appRam, 0) : "—"} · {cpu ? cpu.appCpu.toFixed(1) : "—"} % CPU
       </p>
     </aside>
   );
