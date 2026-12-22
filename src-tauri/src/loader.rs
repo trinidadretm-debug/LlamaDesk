@@ -304,6 +304,25 @@ pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, o
     let result = loop {
         attempt += 1;
         match engine.load(p.clone(), prefs).await {
+            // Con poca VRAM el ajuste del motor puede mandar capas enteras a la CPU. En MoE rinde más
+            // tener todas en la GPU y todos los expertos en RAM (Qwen4-35B a 128K: 9,8 → 21,3 tok/s).
+            Ok(st) if auto && used_engine_fit && st.layers_on_cpu && info.as_ref().is_some_and(|i| i.is_moe()) => {
+                engine_log(engine, "El reparto automático dejó capas en la CPU: se prueba con todas en la GPU y los expertos en RAM.");
+                let fit = p.clone();
+                p.gpu_layers = "all".into();
+                p.n_cpu_moe = None;
+                p.cpu_moe = true;
+                match engine.load(p.clone(), prefs).await {
+                    Ok(better) => {
+                        used_engine_fit = false;
+                        break Ok(better);
+                    }
+                    Err(_) => {
+                        p = fit;
+                        break engine.load(p.clone(), prefs).await;
+                    }
+                }
+            }
             Ok(st) => break Ok(st),
             Err(e) => {
                 let oom = engine.last_failure() == Some(Failure::OutOfMemory);

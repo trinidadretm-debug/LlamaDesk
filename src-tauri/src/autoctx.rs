@@ -17,9 +17,12 @@ use crate::AppState;
 
 const MB: u64 = 1024 * 1024;
 const MIN_CTX: u64 = 8192;
-const TIERS: [u64; 8] = [8192, 16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576];
+/// Con escalones intermedios: cada duplicación de más quita sitio al modelo en la GPU.
+const TIERS: [u64; 13] = [8192, 16_384, 32_768, 49_152, 65_536, 98_304, 131_072, 196_608, 262_144, 393_216, 524_288, 786_432, 1_048_576];
 /// Hueco para la respuesta si la petición no fija `max_tokens`.
 const DEFAULT_REPLY: u64 = 4096;
+/// Los agentes piden `max_tokens` enormes (Claude Code, 32000) y usan unos cientos: no se reserva todo.
+const MAX_REPLY: u64 = 8192;
 /// Tokens por imagen (cota prudente: ~1000 en una de 1024×1024).
 const IMAGE_TOKENS: u64 = 2000;
 /// Reposo antes de reducir y memoria mínima que debe liberar para que compense recargar.
@@ -37,6 +40,9 @@ fn shrink_limits() -> (Duration, u64) {
     }
     (IDLE, MIN_SAVING)
 }
+
+/// A partir de este contexto total no se duplica memoria para atender dos peticiones a la vez.
+const ONE_SLOT_FROM: u64 = 65_536;
 
 /// Mientras exista, el modelo no se recarga por un cambio de contexto.
 pub type InUse = OwnedRwLockReadGuard<()>;
@@ -60,7 +66,7 @@ fn reply_tokens(body: &Value) -> u64 {
         .iter()
         .find_map(|k| body[*k].as_i64())
         .filter(|n| *n > 0)
-        .map(|n| (n as u64).min(32_768))
+        .map(|n| (n as u64).min(MAX_REPLY))
         .unwrap_or(DEFAULT_REPLY)
 }
 
@@ -146,12 +152,14 @@ async fn resize(engine: &Arc<EngineManager>, w: OwnedRwLockWriteGuard<()>, need:
     let hw = loader::hw_view(&st.telemetry, engine);
     let mm = last.mmproj.as_ref().and_then(|m| std::fs::metadata(m).ok()).map_or(0, |m| m.len());
     let est = |ctx: u64| {
-        let p = crate::engine::args_builder::LoadParams { ctx_size: Some((ctx * slots) as u32), ..last.clone() };
+        let p = crate::engine::args_builder::LoadParams { ctx_size: Some((ctx * if ctx * slots > ONE_SLOT_FROM { 1 } else { slots }) as u32), ..last.clone() };
         estimator::estimate(&info, &loader::estimate_input(&cfg, &hw, &p, mm))
     };
     // El modelo ya está cargado: lo que tiene que caber es solo la memoria que se añade.
     let size = |ctx: u64| est(ctx).kv_cache + est(ctx).compute;
     let free = st.telemetry.snapshot().ram_available.saturating_sub(KEEP_FREE);
+    // El contexto se reparte entre los slots: con conversaciones largas, uno solo (las demás esperan).
+    let slots_for = |ctx: u64| if ctx * slots > ONE_SLOT_FROM { 1 } else { slots };
     let target = if grow {
         grow_target(need, current, info.context_length.unwrap_or(32_768), |c| est(c).fit != Fit::None || size(c).saturating_sub(size(current)) <= free)
     } else {
@@ -169,12 +177,12 @@ async fn resize(engine: &Arc<EngineManager>, w: OwnedRwLockWriteGuard<()>, need:
     engine.set_load_note(Some(msg));
     let opts = LoadOptions {
         model: last.model.clone(),
-        parallel: last.parallel,
+        parallel: Some(slots_for(target) as u32),
         params: None,
         engine: Some(prefs.engine),
         backend: prefs.backend,
         no_vision: last.mmproj.is_none(),
-        ctx: Some((target * slots) as u32),
+        ctx: Some((target * slots_for(target)) as u32),
     };
     let r = loader::smart_load(&st.db, &st.telemetry, engine, opts).await;
     if let Err(e) = r {
@@ -213,6 +221,8 @@ mod tests {
     fn crece_al_escalon_justo() {
         assert_eq!(grow_target(20_000, 8192, 131_072, |_| true), Some(32_768));
         assert_eq!(grow_target(500_000, 32_768, 131_072, |_| true), Some(131_072));
+        // Conversación real de 68K en Claude Code: 96K, no 128K.
+        assert_eq!(grow_target(84_000, 65_536, 1_048_576, |_| true), Some(98_304));
         // Contexto entrenado que no es potencia de dos.
         assert_eq!(grow_target(39_000, 32_768, 40_960, |_| true), Some(40_960));
         // No cabe lo ideal: el mayor que quepa; si ninguno mejora, no se toca.
@@ -238,5 +248,6 @@ mod tests {
         assert!(t.contains("hola") && !t.contains("base64"));
         assert_eq!(reply_tokens(&json!({ "max_tokens": -1 })), DEFAULT_REPLY);
         assert_eq!(reply_tokens(&json!({ "max_tokens": 500 })), 500);
+        assert_eq!(reply_tokens(&json!({ "max_tokens": 32000 })), MAX_REPLY);
     }
 }

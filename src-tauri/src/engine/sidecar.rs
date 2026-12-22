@@ -46,6 +46,8 @@ pub struct EngineState {
     pub n_ctx: Option<u64>,
     /// Capas en GPU según el log, p. ej. "49/49".
     pub offload: Option<String>,
+    /// El motor dejó capas enteras en la CPU y perdió la atención fusionada (mucho más lento).
+    pub layers_on_cpu: bool,
     pub pid: Option<u32>,
     pub args: Vec<String>,
     /// Opciones pedidas que el build activo no admite.
@@ -69,6 +71,7 @@ impl Default for EngineState {
             vision: false,
             n_ctx: None,
             offload: None,
+            layers_on_cpu: false,
             pid: None,
             args: vec![],
             skipped: vec![],
@@ -568,6 +571,9 @@ impl EngineManager {
                     if let Some(off) = parse_offload(&line) {
                         me_log.update(|s| s.offload = Some(off));
                     }
+                    if is_layer_on_cpu(&line) && !me_log.state().layers_on_cpu {
+                        me_log.update(|s| s.layers_on_cpu = true);
+                    }
                     // Las consultas de telemetría (/metrics, /slots, /health) no van al visor de logs.
                     if is_poll_noise(&line) {
                         continue;
@@ -682,6 +688,11 @@ pub fn parse_offload(line: &str) -> Option<String> {
     (frac.contains('/') && rest.contains("layers")).then(|| frac.to_string())
 }
 
+/// "resolve_fused_ops: layer 3 is assigned to device CPU but Flash Attention … is assigned to device CUDA0"
+fn is_layer_on_cpu(line: &str) -> bool {
+    line.contains("is assigned to device CPU but Flash Attention")
+}
+
 pub fn model_alias(model: &str) -> String {
     let name = Path::new(model).file_stem().and_then(|s| s.to_str()).unwrap_or("modelo");
     // Quita el sufijo de partes "-00001-of-00003".
@@ -702,6 +713,8 @@ mod tests {
     fn capas_en_gpu() {
         assert_eq!(super::parse_offload("load_tensors: offloaded 35/49 layers to GPU").as_deref(), Some("35/49"));
         assert_eq!(super::parse_offload("otra cosa"), None);
+        assert!(super::is_layer_on_cpu("W resolve_fused_ops: layer 3 is assigned to device CPU but Flash Attention over K/V rows is assigned to device CUDA0 (usually due to missing support)"));
+        assert!(!super::is_layer_on_cpu("offloaded 42/42 layers to GPU"));
     }
 
     #[test]
