@@ -85,11 +85,7 @@ async fn engine_load(s: S<'_>, req: LoadRequest) -> AppResult<EngineState> {
     let opts = loader::LoadOptions { model: req.model.clone(), parallel: None, params: req.params, engine: req.engine, backend: req.backend, no_vision: req.no_vision, ctx: None };
     let _use = s.engine.usage().read_owned().await;
     s.engine.clear_use();
-    let st = loader::smart_load(&s.db, &s.telemetry, &s.engine, opts).await?;
-    let mut cfg = AppSettings::load(&s.db)?;
-    cfg.last_model = Some(req.model);
-    cfg.save(&s.db)?;
-    Ok(st)
+    loader::smart_load(&s.db, &s.telemetry, &s.engine, opts).await
 }
 
 // ── Modelos: información GGUF, estimador y perfiles ─────────────────
@@ -430,6 +426,8 @@ async fn settings_set(app: tauri::AppHandle, s: S<'_>, mut settings: AppSettings
     allow_images_dir(&app, &settings.image.output_dir);
     perf::UI_LOW_PRIORITY.store(settings.ui_low_priority, std::sync::atomic::Ordering::Relaxed);
     s.telemetry.interval_ms.store(settings.telemetry_interval_ms.clamp(250, 10_000), std::sync::atomic::Ordering::Relaxed);
+    // El último modelo lo anota la carga: la copia de la ventana puede estar atrasada.
+    settings.last_model = AppSettings::load(&s.db)?.last_model;
     settings.save(&s.db)
 }
 

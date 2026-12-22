@@ -183,6 +183,11 @@ impl EngineManager {
         })
     }
 
+    /// El motor de la ventana (no una instancia extra del servidor).
+    pub fn is_main(&self) -> bool {
+        !self.silent
+    }
+
     pub fn app(&self) -> &AppHandle {
         &self.app
     }

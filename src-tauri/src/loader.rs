@@ -367,6 +367,9 @@ pub async fn smart_load(db: &Db, tel: &Telemetry, engine: &Arc<EngineManager>, o
         }
     }
     save_profile(db, &model, &profile)?;
+    if engine.is_main() {
+        AppSettings::remember_model(db, &model)?;
+    }
     Ok(st)
 }
 

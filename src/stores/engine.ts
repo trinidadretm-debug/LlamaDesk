@@ -60,6 +60,8 @@ export const useEngine = create<EngineStore>((set, get) => ({
 
   stop: async () => {
     await api.engineStop();
+    // El servidor también carga modelos: refrescar el último usado.
+    set({ settings: await api.settingsGet() });
   },
 
   saveSettings: async (patch) => {

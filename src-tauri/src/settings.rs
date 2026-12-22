@@ -127,9 +127,31 @@ impl Default for AppSettings {
 impl AppSettings {
     pub fn load(db: &Db) -> AppResult<Self> {
         Ok(match db.get_setting("app")? {
-            Some(v) => serde_json::from_value(v).unwrap_or_default(),
+            Some(v) => serde_json::from_value(v.clone()).unwrap_or_else(|_| Self::salvage(v)),
             None => Self::default(),
         })
+    }
+
+    /// Si un valor guardado no se entiende, se descarta solo ese y no toda la configuración.
+    fn salvage(saved: Value) -> Self {
+        let mut good = serde_json::Map::new();
+        for (k, v) in saved.as_object().cloned().unwrap_or_default() {
+            good.insert(k.clone(), v);
+            if serde_json::from_value::<Self>(Value::Object(good.clone())).is_err() {
+                good.remove(&k);
+            }
+        }
+        serde_json::from_value(Value::Object(good)).unwrap_or_default()
+    }
+
+    /// Anota el último modelo cargado sin tocar lo demás.
+    pub fn remember_model(db: &Db, model: &str) -> AppResult<()> {
+        let mut cfg = Self::load(db)?;
+        if cfg.last_model.as_deref() != Some(model) {
+            cfg.last_model = Some(model.to_string());
+            cfg.save(db)?;
+        }
+        Ok(())
     }
 
     /// Carpetas a escanear: las configuradas + la de descargas (sin duplicados).
@@ -209,6 +231,13 @@ pub fn looks_moe(model: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_ajuste_ilegible_no_borra_los_demas() {
+        let s = AppSettings::salvage(serde_json::json!({ "lastModel": "C:/m.gguf", "vramMarginMb": "mucho", "splitMode": "cpu" }));
+        assert_eq!(s.last_model.as_deref(), Some("C:/m.gguf"));
+        assert_eq!((s.split_mode.as_str(), s.vram_margin_mb), ("cpu", 500));
+    }
 
     #[test]
     fn perfil_ultron_valido() {
