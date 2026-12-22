@@ -140,3 +140,7 @@ src/
   components/  telemetry, chat, models, settings, ui, layout
   stores/  lib/  pages/
 ```
+
+## Licencia
+
+[MIT](LICENSE). Los motores (llama.cpp, ik_llama.cpp, stable-diffusion.cpp) y los modelos no forman parte de este repositorio y tienen sus propias licencias.
