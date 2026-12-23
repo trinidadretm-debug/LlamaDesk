@@ -1,5 +1,5 @@
 //! Acceso al servidor desde fuera de la red local mediante Tailscale (HTTPS, sin abrir el router):
-//! - "private": `tailscale serve`  → solo los dispositivos de la cuenta de Tailscale del usuario.
+//! - "private": `tailscale serve`  → solo los dispositivos de la cuenta de Tailscale del usuario (sin clave).
 //! - "public":  `tailscale funnel` → cualquiera con la URL (y una clave API válida).
 //!
 //! Se ejecuta en primer plano: al cerrar el proceso, Tailscale retira la publicación. Nunca se usa

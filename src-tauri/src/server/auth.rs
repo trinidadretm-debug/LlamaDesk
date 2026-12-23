@@ -2,12 +2,12 @@
 //! Se aceptan en `Authorization: Bearer <clave>` y en `x-api-key`. Límite de peticiones por minuto.
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use rusqlite::params;
@@ -87,6 +87,50 @@ pub fn error_json(status: StatusCode, msg: &str) -> Response {
     (status, axum::Json(serde_json::json!({ "error": { "message": msg, "type": "llamadesk_error" } }))).into_response()
 }
 
+/// Direcciones que no son de internet: este PC, la red local y la red de Tailscale (100.64/10, fd7a:…).
+fn is_private(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_loopback() || v.is_private() || v.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        IpAddr::V6(v) => v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local(),
+    }
+}
+
+/// De dónde viene la petición: IP real y si llega desde internet (entonces siempre necesita clave).
+///
+/// Tailscale y otros proxies conectan desde 127.0.0.1, así que ahí manda lo que indiquen sus
+/// cabeceras. Ante la duda se considera internet: olvidar una clave se arregla; abrir el servidor, no.
+fn origin(peer: IpAddr, h: &HeaderMap) -> (IpAddr, bool) {
+    let peer = peer.to_canonical();
+    if !is_private(peer) {
+        return (peer, true);
+    }
+    // Funnel marca así todo lo que entra desde internet.
+    let mut public = h.contains_key("tailscale-funnel-request");
+    let mut client = None;
+    for v in h.get_all("x-forwarded-for") {
+        for part in v.to_str().unwrap_or("?").split(',') {
+            match part.trim().parse::<IpAddr>() {
+                Ok(ip) => {
+                    client.get_or_insert(ip.to_canonical());
+                    public |= !is_private(ip);
+                }
+                Err(_) => public = true,
+            }
+        }
+    }
+    // Reenviada por un proxy que no dice de quién es, o por el nombre público de Tailscale.
+    if client.is_none() {
+        let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+        let ts_name = host.split(':').next().unwrap_or("").trim_end_matches('.').ends_with(".ts.net");
+        public |= ["forwarded", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip", "via"].iter().any(|k| h.contains_key(*k));
+        public |= peer.is_loopback() && ts_name;
+    }
+    (client.unwrap_or(peer), public)
+}
+
 pub async fn middleware(State(st): State<Arc<GwState>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let open = req.method() == axum::http::Method::OPTIONS || path == "/" || path == "/health";
@@ -98,15 +142,10 @@ pub async fn middleware(State(st): State<Arc<GwState>>, ConnectInfo(addr): Conne
         .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    // Por el túnel todo llega desde 127.0.0.1: la IP real va en X-Forwarded-For.
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse::<std::net::IpAddr>().ok());
-    let client = match forwarded {
-        Some(ip) if addr.ip().is_loopback() && st.tunnel_on.load(std::sync::atomic::Ordering::SeqCst) => ip,
-        _ => addr.ip(),
-    }
-    .to_string();
+    let (client, public) = origin(addr.ip(), headers);
+    let client = client.to_string();
     let key = presented.as_deref().and_then(|k| find_key(&st.db, k));
-    if !open && st.needs_key() && key.is_none() {
+    if !open && (public || st.settings().require_key) && key.is_none() {
         return error_json(StatusCode::UNAUTHORIZED, "Falta una clave API válida (cabecera Authorization: Bearer … o x-api-key).");
     }
     // Límite de tasa por clave (o por IP sin clave).
@@ -128,6 +167,43 @@ pub async fn middleware(State(st): State<Arc<GwState>>, ConnectInfo(addr): Conne
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn from(peer: &str, headers: &[(&'static str, &str)]) -> bool {
+        let mut h = HeaderMap::new();
+        for (k, v) in headers {
+            h.append(*k, v.parse().unwrap());
+        }
+        origin(peer.parse().unwrap(), &h).1
+    }
+
+    #[test]
+    fn local_y_tailscale_sin_clave() {
+        // Este PC, la red local y un equipo de la red de Tailscale que conecta directamente.
+        for ip in ["127.0.0.1", "::1", "192.168.2.50", "10.0.0.7", "172.20.1.1", "100.101.102.103", "fd7a:115c:a1e0::1", "::ffff:192.168.2.50"] {
+            assert!(!from(ip, &[("host", "127.0.0.1:11434")]), "{ip}");
+        }
+        // `tailscale serve`: llega desde 127.0.0.1 con la IP de Tailscale del dispositivo.
+        assert!(!from("127.0.0.1", &[("host", "pc.red.ts.net:11443"), ("x-forwarded-for", "100.101.102.103"), ("x-forwarded-host", "pc.red.ts.net:11443"), ("x-forwarded-proto", "https"), ("tailscale-user-login", "yo@ejemplo.com")]));
+    }
+
+    #[test]
+    fn internet_siempre_con_clave() {
+        // `tailscale funnel`, aunque falte alguna de sus señales o se intenten falsear.
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "8.8.8.8"), ("tailscale-funnel-request", "?1")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "100.64.0.1"), ("tailscale-funnel-request", "?1")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "8.8.8.8")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "192.168.1.5, 8.8.8.8")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "127.0.0.1"), ("x-forwarded-for", "8.8.8.8")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-for", "desconocido")]));
+        assert!(from("127.0.0.1", &[("host", "pc.red.ts.net")]));
+        assert!(from("127.0.0.1", &[("x-forwarded-proto", "https")]));
+        // Puerto abierto en el router.
+        assert!(from("8.8.8.8", &[]));
+        assert!(from("8.8.8.8", &[("x-forwarded-for", "127.0.0.1")]));
+        assert!(from("2800:1:2::3", &[]));
+    }
+
     #[test]
     fn claves() {
         let dir = std::env::temp_dir().join(format!("ld-keys-{}", crate::db::now()));

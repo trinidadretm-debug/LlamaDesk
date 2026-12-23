@@ -5,6 +5,21 @@ App de escritorio para **Windows 10/11** (también compila en Linux) para ejecut
 - **llama.cpp oficial** (predeterminado): lee los mensajes mucho más rápido, carga antes y admite los modelos más nuevos.
 - **ik_llama.cpp** (respaldo): escribe algo más rápido en algunos MoE con expertos en RAM, y es el único para cuantizaciones IQ_K. Entra solo si el oficial no puede con un modelo.
 
+![Chat con un modelo local y el panel de rendimiento en vivo](docs/capturas/chat.png)
+
+<details>
+<summary><b>Más capturas: descargar modelos y servidor</b></summary>
+
+**Descargar** — busca en Hugging Face y dice qué cabe en tu equipo:
+
+![Buscador de modelos](docs/capturas/descargar.png)
+
+**Servidor** — para usar tus modelos desde otras apps y agentes:
+
+![Página del servidor](docs/capturas/servidor.png)
+
+</details>
+
 ## Qué incluye
 
 | Área | Funciones |
@@ -86,7 +101,7 @@ En Configuración → Imágenes, «Automático» instala en un clic **Z-Image-Tu
 
 ## Modo servidor
 
-En la pestaña **Servidor**: interruptor de inicio, puerto (11434 por defecto, como Ollama), solo este PC o red local (con clave API obligatoria), claves, alias y modelo predeterminado. Endpoints:
+En la pestaña **Servidor**: interruptor de inicio, puerto (11434 por defecto, como Ollama), solo este PC o red local, claves, alias y modelo predeterminado. Endpoints:
 
 ```
 /v1/models  /v1/chat/completions  /v1/completions  /v1/embeddings     (OpenAI)
@@ -95,7 +110,7 @@ En la pestaña **Servidor**: interruptor de inicio, puerto (11434 por defecto, c
 /mcp                                                                   (MCP: herramientas de LlamaDesk)
 ```
 
-**Fuera de la red local** (sección «Acceso desde fuera de tu red»): publica el servidor por HTTPS con [Tailscale](https://tailscale.com), sin abrir puertos del router. «Solo mis dispositivos» (`tailscale serve`) o «Público en internet» (`tailscale funnel`). Mientras está activo se exige clave API a todas las peticiones; se retira al detenerlo o cerrar la app, y nunca usa puertos de Tailscale que ya tengas ocupados.
+**Fuera de la red local** (sección «Acceso desde fuera de tu red»): publica el servidor por HTTPS con [Tailscale](https://tailscale.com), sin abrir puertos del router. «Solo mis dispositivos» (`tailscale serve`) o «Público en internet» (`tailscale funnel`). La clave API solo se exige a lo que llega desde internet; este PC, la red local y tus dispositivos de Tailscale entran sin clave (se puede exigir a todos en **Seguridad**). Se retira al detenerlo o cerrar la app, y nunca usa puertos de Tailscale que ya tengas ocupados.
 
 Sin ventana, como servicio (`--tunnel private|public` lo publica fuera de la red):
 

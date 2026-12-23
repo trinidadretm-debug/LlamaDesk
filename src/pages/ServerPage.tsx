@@ -151,7 +151,8 @@ export default function ServerPage() {
   const url = status?.tunnelUrl ?? status?.lanUrl ?? status?.url ?? `http://127.0.0.1:${cfg.port}`;
   // «auto» = el modelo cargado en LlamaDesk; el servidor lo ofrece siempre que haya alguno.
   const model = models.find((m) => m.id === "auto")?.id ?? models[0]?.id ?? "auto";
-  const keyText = newKey ?? (activeKeys.length ? `${activeKeys[0].prefix}… (tu clave)` : "sin-clave");
+  // En este PC, la red local y Tailscale no hace falta: solo se pone si de verdad se va a pedir.
+  const keyText = !status?.needsKey && !cfg.requireKey ? "sin-clave" : newKey ?? (activeKeys.length ? `${activeKeys[0].prefix}… (tu clave)` : "sin-clave");
 
   const publish = async (isPublic: boolean) => {
     if (isPublic && !(await ask("Cualquiera en internet podrá llegar a tu servidor si tiene la URL y una clave API válida. Se cierra al detenerlo o al salir de LlamaDesk.\n\n¿Publicarlo?", { ok: "Publicar en internet", danger: true }))) return;
@@ -231,7 +232,7 @@ export default function ServerPage() {
           {lan && (
             <p className="mt-2 flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-2 text-xs text-warn">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              Abierto a la red local: cualquier equipo de tu red podrá conectarse ({status?.localIp ?? "tu IP"}:{cfg.port}). La clave API es obligatoria.
+              Abierto a la red local: cualquier equipo de tu red podrá conectarse ({status?.localIp ?? "tu IP"}:{cfg.port}) sin clave.
             </p>
           )}
           <div className="mt-3 space-y-1 text-sm">
@@ -322,7 +323,7 @@ export default function ServerPage() {
           </div>
         </Box>
 
-        <Box title="Acceso desde fuera de tu red" desc="Usa tu servidor desde cualquier sitio por HTTPS con Tailscale, sin abrir puertos del router. La clave API es obligatoria mientras esté activo.">
+        <Box title="Acceso desde fuera de tu red" desc="Usa tu servidor desde cualquier sitio por HTTPS con Tailscale, sin abrir puertos del router. Tus dispositivos entran sin clave; desde internet la clave API es obligatoria.">
           {status?.tunnelUrl ? (
             <div className="space-y-2 text-sm">
               <div className="flex items-center gap-2">
@@ -348,7 +349,7 @@ export default function ServerPage() {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2">
-                <Button variant="outline" disabled={!status.running || !activeKeys.length || tunnelBusy} onClick={() => void publish(false)}>
+                <Button variant="outline" disabled={!status.running || tunnelBusy} onClick={() => void publish(false)}>
                   {tunnelBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldAlert className="h-4 w-4" />} Solo mis dispositivos
                 </Button>
                 <Button variant="outline" disabled={!status.running || !activeKeys.length || tunnelBusy} onClick={() => void publish(true)}>
@@ -358,19 +359,17 @@ export default function ServerPage() {
               <p className="mt-2 text-xs text-muted">
                 {!status.running
                   ? "Inicia primero el servidor."
-                  : !activeKeys.length
-                    ? "Crea antes una clave API en Seguridad."
-                    : "«Solo mis dispositivos» es lo recomendado: funciona en los equipos con tu cuenta de Tailscale. Usa «Público» si el agente está en un servicio externo."}
+                  : `«Solo mis dispositivos» es lo recomendado: funciona sin clave en los equipos con tu cuenta de Tailscale. Usa «Público» si el agente está en un servicio externo${activeKeys.length ? "" : "; antes, crea una clave API en Seguridad"}.`}
               </p>
             </>
           )}
           {tunnelErr && <p className="selectable mt-2 break-words text-xs text-danger">{tunnelErr}</p>}
         </Box>
 
-        <Box title="Seguridad" desc="Claves API (cabecera Authorization: Bearer … o x-api-key). Solo se guarda su huella; la clave se muestra una vez.">
+        <Box title="Seguridad" desc="La clave API solo se pide a lo que llega desde internet: en este PC, la red local y Tailscale no hace falta. Se envía como Authorization: Bearer … o x-api-key. Solo se guarda su huella; la clave se muestra una vez.">
           <label className="mb-2 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={cfg.requireKey || !!status?.needsKey} disabled={lan || !!status?.tunnelUrl} onChange={(e) => save({ requireKey: e.target.checked })} className="accent-[var(--color-accent)]" />
-            Exigir clave API {(lan || status?.tunnelUrl) && "(obligatorio fuera de este PC)"}
+            <input type="checkbox" checked={cfg.requireKey} onChange={(e) => save({ requireKey: e.target.checked })} className="accent-[var(--color-accent)]" />
+            Exigir la clave también en este PC, la red local y Tailscale
           </label>
           {newKey && (
             <div className="mb-2 rounded-md border border-ok/40 bg-ok/10 p-2 text-xs">

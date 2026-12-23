@@ -13,7 +13,7 @@ pub mod tunnel;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ pub struct ServerSettings {
     /// "127.0.0.1" (solo este PC) | "0.0.0.0" (red local)
     pub host: String,
     pub port: u16,
-    /// Exigir clave API (siempre obligatoria si se escucha en la red).
+    /// Exigir clave API también en este PC, la red local y Tailscale (desde internet es siempre obligatoria).
     pub require_key: bool,
     pub cors_origins: Vec<String>,
     pub max_concurrent: usize,
@@ -78,9 +78,6 @@ impl ServerSettings {
     pub fn save(&self, db: &Db) -> AppResult<()> {
         db.set_setting("server", &serde_json::to_value(self)?)
     }
-    pub fn needs_key(&self) -> bool {
-        self.require_key || self.host != "127.0.0.1"
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -109,18 +106,11 @@ pub struct GwState {
     pub active: AtomicUsize,
     pub log: Mutex<VecDeque<RequestLog>>,
     pub rate: Mutex<HashMap<String, VecDeque<std::time::Instant>>>,
-    /// Publicado fuera de la red local. El tráfico del túnel llega desde 127.0.0.1, así que
-    /// mientras esté activo se exige clave a todo el mundo.
-    pub tunnel_on: AtomicBool,
 }
 
 impl GwState {
     pub fn settings(&self) -> ServerSettings {
         self.settings.lock().unwrap().clone()
-    }
-
-    pub fn needs_key(&self) -> bool {
-        self.tunnel_on.load(Ordering::SeqCst) || self.settings().needs_key()
     }
 
     pub fn push_log(&self, l: RequestLog) {
@@ -238,7 +228,6 @@ impl Server {
             active: AtomicUsize::new(0),
             log: Mutex::new(VecDeque::new()),
             rate: Mutex::new(HashMap::new()),
-            tunnel_on: AtomicBool::new(false),
         });
         Arc::new(Self { state, running: tokio::sync::Mutex::new(None), tunnel: tokio::sync::Mutex::new(None) })
     }
@@ -249,30 +238,21 @@ impl Server {
         let mut t = self.tunnel.try_lock().ok()?;
         if t.as_mut().is_some_and(|x| !x.alive()) {
             *t = None;
-            self.state.tunnel_on.store(false, Ordering::SeqCst);
         }
         t.as_ref().map(|x| (x.url.clone(), x.public))
     }
 
-    /// Publica el servidor fuera de la red local (Tailscale). Exige servidor en marcha y una clave activa.
+    /// Publica el servidor fuera de la red local (Tailscale). Exige servidor en marcha y, si es público, una clave activa.
     pub async fn tunnel_start(&self, public: bool) -> AppResult<ServerStatus> {
         let mut t = self.tunnel.lock().await;
         let port = self.running.lock().await.as_ref().map(|r| r.addr.port()).ok_or_else(|| AppError::msg("Inicia primero el servidor."))?;
-        if auth::list_keys(&self.state.db)?.iter().all(|k| k.revoked) {
+        if public && auth::list_keys(&self.state.db)?.iter().all(|k| k.revoked) {
             return Err(AppError::msg("Crea antes una clave API en Seguridad: sin ella no se publica el servidor en internet."));
         }
         if let Some(old) = t.take() {
             old.stop().await;
         }
-        // La clave se exige antes de publicar, no después.
-        self.state.tunnel_on.store(true, Ordering::SeqCst);
-        match tunnel::start(port, public).await {
-            Ok(x) => *t = Some(x),
-            Err(e) => {
-                self.state.tunnel_on.store(false, Ordering::SeqCst);
-                return Err(AppError::msg(e));
-            }
-        }
+        *t = Some(tunnel::start(port, public).await.map_err(AppError::msg)?);
         drop(t);
         let st = self.status().await;
         let _ = self.state.app.emit("server://status", &st);
@@ -283,7 +263,6 @@ impl Server {
         if let Some(x) = self.tunnel.lock().await.take() {
             x.stop().await;
         }
-        self.state.tunnel_on.store(false, Ordering::SeqCst);
     }
 
     pub async fn status(&self) -> ServerStatus {
@@ -299,7 +278,7 @@ impl Server {
             lan_url,
             local_ip: ip,
             active: self.state.active.load(Ordering::Relaxed),
-            needs_key: self.state.needs_key(),
+            needs_key: s.require_key || tun.as_ref().is_some_and(|t| t.1),
             loaded: self.state.pool.running().into_iter().map(|(_, a)| a).collect(),
             tunnel_public: tun.as_ref().is_some_and(|t| t.1),
             tunnel_url: tun.map(|t| t.0),
@@ -319,9 +298,6 @@ impl Server {
             return Ok(self.status().await);
         }
         let s = overrides.unwrap_or_else(|| ServerSettings::load(&self.state.db));
-        if s.host != "127.0.0.1" && auth::list_keys(&self.state.db)?.iter().all(|k| k.revoked) {
-            return Err(AppError::msg("Para escuchar en la red local hace falta al menos una clave API: créala en la sección Seguridad."));
-        }
         *self.state.settings.lock().unwrap() = s.clone();
         self.state.per_client.lock().unwrap().clear();
         let addr: SocketAddr = format!("{}:{}", s.host, s.port).parse().map_err(|e| AppError::msg(format!("Dirección inválida: {e}")))?;
