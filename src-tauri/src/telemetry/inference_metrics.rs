@@ -17,6 +17,18 @@ pub struct InferenceSample {
     pub gen_tps_avg: Option<f32>,
     pub tokens_predicted_total: Option<f64>,
     pub tokens_prompt_total: Option<f64>,
+    /// Tokens que ocupa la conversación en curso (o la última), venga del chat o de un agente externo.
+    pub ctx_used: Option<u64>,
+    /// Última velocidad de generación medida: evita huecos entre respuestas cortas.
+    pub last_gen_tps: Option<f32>,
+    /// Velocidad de lectura y tiempo hasta el primer token de la última petición.
+    pub prompt_tps: Option<f32>,
+    pub ttft_ms: Option<u64>,
+}
+
+/// Conversación más larga entre los slots. llama.cpp: `n_prompt_tokens` ya incluye lo generado; ik: `n_past`.
+fn ctx_used(slots: &Value) -> Option<u64> {
+    slots.as_array()?.iter().filter_map(|s| s.get("n_prompt_tokens").or_else(|| s.get("n_past")).and_then(Value::as_u64)).max().filter(|n| *n > 0)
 }
 
 pub fn parse_prometheus(text: &str) -> HashMap<String, f64> {
@@ -34,11 +46,36 @@ pub fn parse_prometheus(text: &str) -> HashMap<String, f64> {
 
 #[derive(Default)]
 pub struct InferenceReader {
+    /// Motor (URL) al que pertenecen los datos guardados.
+    base: String,
     last_decoded: Option<(u64, Instant)>,
+    /// (tokens, segundos) de lectura acumulados.
+    last_prompt: Option<(f64, f64)>,
+    ctx_used: Option<u64>,
+    last_gen_tps: Option<f32>,
+    prompt_tps: Option<f32>,
+    ttft_ms: Option<u64>,
 }
 
 impl InferenceReader {
+    /// Los contadores avanzan al terminar de leer cada petición: la diferencia es la última.
+    fn note_prompt(&mut self, tokens: f64, secs: f64) {
+        match self.last_prompt {
+            Some((t, s)) if tokens > t && secs > s => {
+                self.prompt_tps = Some(((tokens - t) / (secs - s)) as f32);
+                self.ttft_ms = Some(((secs - s) * 1000.0) as u64);
+            }
+            // Recién abierto el panel: la media desde que se cargó el modelo.
+            None if tokens > 0.0 && secs > 0.0 => self.prompt_tps = Some((tokens / secs) as f32),
+            _ => {}
+        }
+        self.last_prompt = Some((tokens, secs));
+    }
+
     pub async fn sample(&mut self, http: &reqwest::Client, base: &str) -> InferenceSample {
+        if self.base != base {
+            *self = Self { base: base.to_string(), ..Default::default() };
+        }
         let mut s = InferenceSample::default();
         if let Ok(r) = http.get(format!("{base}/metrics")).timeout(Duration::from_millis(800)).send().await {
             if let Ok(t) = r.text().await {
@@ -49,12 +86,17 @@ impl InferenceReader {
                 s.gen_tps_avg = m.get("predicted_tokens_seconds").map(|v| *v as f32);
                 s.tokens_predicted_total = m.get("tokens_predicted_total").copied();
                 s.tokens_prompt_total = m.get("prompt_tokens_total").copied();
+                if let (Some(t), Some(sec)) = (s.tokens_prompt_total, m.get("prompt_seconds_total")) {
+                    self.note_prompt(t, *sec);
+                }
                 s.busy = s.requests_processing.unwrap_or(0.0) > 0.0;
             }
         }
         // /slots: tokens decodificados por slot para la velocidad instantánea.
         if let Ok(r) = http.get(format!("{base}/slots")).timeout(Duration::from_millis(800)).send().await {
             if let Ok(v) = r.json::<Value>().await {
+                // Al terminar, algunos motores vacían el slot: se conserva el último dato.
+                self.ctx_used = ctx_used(&v).or(self.ctx_used);
                 let mut decoded = 0u64;
                 let mut processing = false;
                 for slot in v.as_array().into_iter().flatten() {
@@ -72,8 +114,9 @@ impl InferenceReader {
                 let now = Instant::now();
                 if let Some((prev, t)) = self.last_decoded {
                     let dt = now.duration_since(t).as_secs_f32();
-                    if processing && decoded >= prev && dt > 0.05 {
+                    if processing && decoded > prev && prev > 0 && dt > 0.05 {
                         s.gen_tps = Some(((decoded - prev) as f32 / dt * 10.0).round() / 10.0);
+                        self.last_gen_tps = s.gen_tps;
                     }
                 }
                 self.last_decoded = Some((decoded, now));
@@ -82,12 +125,39 @@ impl InferenceReader {
         if !s.busy {
             self.last_decoded = None;
         }
+        s.ctx_used = self.ctx_used;
+        s.last_gen_tps = self.last_gen_tps;
+        s.prompt_tps = self.prompt_tps;
+        s.ttft_ms = self.ttft_ms;
         s
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn contexto_en_uso() {
+        // Forma real de /slots con Claude Code conectado.
+        assert_eq!(super::ctx_used(&json!([{ "n_prompt_tokens": 46009, "n_prompt_tokens_cache": 44112 }])), Some(46009));
+        assert_eq!(super::ctx_used(&json!([{ "n_past": 300 }, { "n_past": 1200 }])), Some(1200));
+        assert_eq!(super::ctx_used(&json!([{ "n_prompt_tokens": 0 }])), None);
+        assert_eq!(super::ctx_used(&json!({ "error": "x" })), None);
+    }
+
+    #[test]
+    fn lectura_y_primer_token() {
+        let mut r = super::InferenceReader::default();
+        r.note_prompt(1000.0, 2.0);
+        assert_eq!((r.prompt_tps, r.ttft_ms), (Some(500.0), None));
+        r.note_prompt(1600.0, 2.5);
+        assert_eq!((r.prompt_tps, r.ttft_ms), (Some(1200.0), Some(500)));
+        // Sin peticiones nuevas se mantiene la última.
+        r.note_prompt(1600.0, 2.5);
+        assert_eq!((r.prompt_tps, r.ttft_ms), (Some(1200.0), Some(500)));
+    }
+
     #[test]
     fn prometheus() {
         let m = super::parse_prometheus("# HELP x\nllamacpp:kv_cache_usage_ratio 0.25\nllamacpp:requests_processing{a=\"b\"} 1\n");

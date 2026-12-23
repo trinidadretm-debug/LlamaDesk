@@ -36,6 +36,11 @@ export interface InferenceSample {
   requestsProcessing: number | null;
   promptTpsAvg: number | null;
   genTpsAvg: number | null;
+  /** Tokens de la conversación en curso, también las de agentes externos. */
+  ctxUsed: number | null;
+  lastGenTps: number | null;
+  promptTps: number | null;
+  ttftMs: number | null;
 }
 
 export interface EngineTele {
@@ -46,6 +51,7 @@ export interface EngineTele {
   flashAttn: string | null;
   threads: string | null;
   nCpuMoe: string | null;
+  cpuMoe: boolean;
 }
 
 const HIST = 60;

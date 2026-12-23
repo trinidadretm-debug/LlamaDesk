@@ -138,7 +138,8 @@ impl Telemetry {
                 } else if focused {
                     me.interval_ms.load(Ordering::Relaxed)
                 } else {
-                    5000
+                    // A la vista junto a otro programa (p. ej. un editor que usa el servidor): en vivo también.
+                    me.interval_ms.load(Ordering::Relaxed).max(if visible { 1000 } else { 5000 })
                 };
 
                 let pids = engine.pids();
@@ -168,6 +169,7 @@ impl Telemetry {
                         "flashAttn": arg_value(&st.args, &["-fa", "--flash-attn"]),
                         "threads": arg_value(&st.args, &["-t", "--threads"]),
                         "nCpuMoe": arg_value(&st.args, &["-ncmoe", "--n-cpu-moe"]),
+                        "cpuMoe": st.args.iter().any(|a| a == "-cmoe" || a == "--cpu-moe"),
                     },
                     "intervalMs": wait,
                 });

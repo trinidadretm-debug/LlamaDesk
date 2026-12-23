@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { Cpu, Gauge, MemoryStick, MonitorCog, Server } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useState } from "react";
-import { api, type ServerStatus } from "@/lib/api";
+import { api, type RequestLog, type ServerStatus } from "@/lib/api";
 import { useTelemetry } from "@/stores/telemetry";
 import { useEngine } from "@/stores/engine";
 import { useChat } from "@/stores/chat";
@@ -47,12 +47,22 @@ const heat = (v: number) => `hsl(${Math.max(0, 215 - v * 2.15)}, 85%, ${18 + v *
 /** Métricas del modo servidor (solo si está en marcha). */
 function ServerCard() {
   const [st, setSt] = useState<ServerStatus | null>(null);
+  /** Momento en que terminó cada petición del último minuto. */
   const [times, setTimes] = useState<number[]>([]);
   useEffect(() => {
-    void api.serverStatus().then(setSt);
+    const recent = (t: number[]) => t.filter((x) => Date.now() - x < 60_000);
+    const refresh = () => {
+      void api.serverStatus().then(setSt).catch(() => {});
+      setTimes(recent);
+    };
+    refresh();
+    void api.serverLogs().then((l) => setTimes(recent(l.map((r) => r.ts + r.latencyMs)))).catch(() => {});
+    // El modelo cargado y las peticiones en curso cambian sin avisar.
+    const timer = setInterval(refresh, 2000);
     const a = listen<ServerStatus>("server://status", (e) => setSt(e.payload));
-    const b = listen<{ ts: number }>("server://request", (e) => setTimes((t) => [...t.filter((x) => Date.now() - x < 60_000), e.payload.ts]));
+    const b = listen<RequestLog>("server://request", () => setTimes((t) => [...recent(t), Date.now()]));
     return () => {
+      clearInterval(timer);
       void a.then((f) => f());
       void b.then((f) => f());
     };
@@ -62,7 +72,7 @@ function ServerCard() {
     <Card title="Servidor" icon={<Server className="h-3.5 w-3.5" />} right={<span className="text-ok">activo</span>}>
       <div className="space-y-1 text-xs">
         <Row k="URL" v={st.url ?? "—"} />
-        <Row k="Peticiones/min" v={String(times.filter((x) => Date.now() - x < 60_000).length)} />
+        <Row k="Peticiones/min" v={`${times.length}${st.active ? ` · ${st.active} en curso` : ""}`} />
         <Row k="Modelos" v={st.loaded.join(", ") || "—"} />
       </div>
     </Card>
@@ -74,13 +84,17 @@ export function TelemetryPanel() {
   const { gpus, cpu, inference, engine, hist, init } = useTelemetry();
   const state = useEngine((s) => s.state);
   const lastStats = useChat((s) => s.messages.findLast((m) => m.meta?.stats)?.meta?.stats);
-  const contextUsed = useChat((s) => s.contextUsed);
+  const chatContext = useChat((s) => s.contextUsed);
   useEffect(() => void init(), [init]);
 
   const g = gpus[0];
+  // Lo que mide el motor incluye a los agentes externos; el chat propio solo sirve de respaldo.
+  const contextUsed = inference?.ctxUsed ?? chatContext;
+  const promptTps = inference?.promptTps ?? lastStats?.promptPerSecond;
+  const ttftMs = inference?.ttftMs ?? lastStats?.ttftMs;
   const nCtx = engine?.nCtx ?? state?.nCtx ?? 0;
   const ctxPct = nCtx ? (contextUsed / nCtx) * 100 : 0;
-  const tps = inference?.genTps ?? (inference?.busy ? null : (lastStats?.tokensPerSecond ?? null));
+  const tps = inference?.genTps ?? inference?.lastGenTps ?? lastStats?.tokensPerSecond;
 
   return (
     <aside className="flex w-[280px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-panel p-3">
@@ -147,15 +161,16 @@ export function TelemetryPanel() {
           <div>
             <div className="text-muted">Prompt</div>
             <div className="font-mono text-base">
-              {lastStats?.promptPerSecond ? lastStats.promptPerSecond.toFixed(0) : "—"} <span className="text-xs text-muted">tok/s</span>
+              {promptTps ? promptTps.toFixed(0) : "—"} <span className="text-xs text-muted">tok/s</span>
             </div>
           </div>
         </div>
         <Sparkline data={hist.tps} color="#eab308" />
         <div className="mt-2 space-y-1 text-xs">
           <Bar label="Contexto" value={nCtx ? `${contextUsed.toLocaleString("es")} / ${nCtx.toLocaleString("es")}` : "—"} pct={ctxPct} tone="auto" />
-          <Row k="1.er token" v={lastStats?.ttftMs ? `${(lastStats.ttftMs / 1000).toFixed(2)} s` : "—"} />
+          <Row k="1.er token" v={ttftMs ? `${(ttftMs / 1000).toFixed(2)} s` : "—"} />
           <Row k="Capas en GPU" v={engine?.offload ?? (state?.backend === "cpu" ? "0 (CPU)" : "—")} />
+          {engine?.cpuMoe && <Row k="Expertos en RAM" v="todos" />}
           {engine?.nCpuMoe && <Row k="Expertos en RAM" v={`${engine.nCpuMoe} capas`} />}
           <Row k="KV cache" v={engine?.cacheType ?? "f16"} />
           <Row k="Flash Attention" v={engine?.flashAttn ?? "—"} />
