@@ -1,13 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Download, FolderOpen, Loader2 } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type ImageSettings as Img } from "@/lib/api";
 import { useEngine } from "@/stores/engine";
 import { Button } from "@/components/ui/button";
 import { Field, inputCls } from "@/components/models/LoadDialog";
-import { useDownloads } from "@/stores/downloads";
-import { cn, formatBytes } from "@/lib/utils";
-import { FolderPicker } from "./FolderPicker";
+import { ImageModels } from "@/components/models/ImageModels";
+import { cn } from "@/lib/utils";
 
 function PathInput({ value, onChange, directory, filters }: { value: string; onChange: (v: string) => void; directory?: boolean; filters?: { name: string; extensions: string[] }[] }) {
   return (
@@ -38,72 +37,13 @@ function Box({ title, desc, children }: { title: string; desc?: string; children
 }
 
 const BACKENDS: { id: Img["backend"]; label: string; desc: string }[] = [
-  { id: "auto", label: "Automático", desc: "Recomendado: Z-Image-Turbo con su propio motor (stable-diffusion.cpp), a la medida de tu GPU." },
+  { id: "auto", label: "Automático", desc: "Recomendado: elige y descarga un modelo; el motor (stable-diffusion.cpp) se instala solo." },
   { id: "none", label: "Ninguno", desc: "Solo diseños (SVG → PNG), sin generar imágenes." },
   { id: "sdcpp", label: "stable-diffusion.cpp", desc: "Local, como llama.cpp pero para imágenes (SD 1.5, SDXL, SD3.5, FLUX en GGUF o safetensors)." },
   { id: "a1111", label: "Automatic1111 / Forge", desc: "Usa un WebUI ya instalado (arrancado con --api)." },
   { id: "comfyui", label: "ComfyUI", desc: "Usa un ComfyUI ya instalado. Flujo propio opcional en formato API." },
   { id: "openai", label: "API compatible con OpenAI", desc: "Cualquier servidor con /v1/images/generations (LocalAI, sd-server, servicios en la nube)." },
 ];
-
-/** Estado e instalación del generador recomendado. */
-function AutoPanel() {
-  const [st, setSt] = useState<Awaited<ReturnType<typeof api.imageStatus>> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const { rows, live, init } = useDownloads();
-  useEffect(() => void init(), [init]);
-  const files = rows.filter((r) => r.kind === "image");
-  const done = files.filter((r) => r.status === "done").length;
-  useEffect(() => void api.imageStatus().then(setSt), [done, busy]);
-  if (!st) return null;
-  const total = files.reduce((n, r) => n + r.size, 0);
-  const got = files.reduce((n, r) => n + (r.status === "done" ? r.size : (live[r.id]?.downloaded ?? r.downloaded)), 0);
-  const active = files.some((r) => r.status !== "done");
-
-  if (st.ready)
-    return (
-      <p className="mt-3 flex items-center gap-2 rounded-md border border-ok/40 bg-ok/10 p-3 text-sm">
-        <Check className="h-4 w-4 text-ok" /> Listo: {st.model}. Pide una imagen en el chat y se usará solo.
-      </p>
-    );
-  return (
-    <div className="mt-3 rounded-md border border-border bg-panel p-3 text-sm">
-      {active ? (
-        <>
-          <p>
-            Descargando el generador… {formatBytes(got)} de {formatBytes(total)}
-          </p>
-          <div className="mt-2 h-1.5 overflow-hidden rounded bg-border">
-            <div className="h-full bg-accent" style={{ width: `${total ? (got / total) * 100 : 0}%` }} />
-          </div>
-          <p className="mt-2 text-xs text-muted">Puedes pausarlo o reanudarlo en la pestaña Descargar.</p>
-        </>
-      ) : (
-        <div className="flex items-center gap-3">
-          <span className="flex-1">Aún no está instalado. Se descargan el motor y Z-Image-Turbo {st.quant} (licencia Apache 2.0), entre 6 y 11 GB.</span>
-          <Button
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setErr(null);
-              try {
-                await api.imageInstall();
-              } catch (e) {
-                setErr(String(e));
-              }
-              setBusy(false);
-            }}
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Instalar
-          </Button>
-        </div>
-      )}
-      {busy && active && <p className="mt-1 text-xs text-muted">Instalando también el motor de imágenes…</p>}
-      {err && <p className="mt-2 text-xs text-danger">{err}</p>}
-    </div>
-  );
-}
 
 /** Configuración → Imágenes: generación (crear_imagen) y diseños tipo Canva (crear_diseno). */
 export function ImageSettings() {
@@ -139,14 +79,9 @@ export function ImageSettings() {
         <p className="mt-2 text-xs text-muted">{BACKENDS.find((b) => b.id === im.backend)?.desc}</p>
 
         {im.backend === "auto" && (
-          <>
-            <AutoPanel key={im.imageDir} />
-            <div className="mt-3 max-w-xl">
-              <Field label="Carpeta del modelo de imágenes">
-                <FolderPicker image />
-              </Field>
-            </div>
-          </>
+          <div className="mt-3">
+            <ImageModels />
+          </div>
         )}
 
         {im.backend !== "none" && (

@@ -14,6 +14,10 @@ App de escritorio para **Windows 10/11** (también compila en Linux) para ejecut
 
 ![Buscador de modelos](docs/capturas/descargar.png)
 
+**Modelos de imagen** — con la recomendación para tu gráfica y el predeterminado:
+
+![Modelos de imagen](docs/capturas/modelos-de-imagen.png)
+
 **Servidor** — para usar tus modelos desde otras apps y agentes:
 
 ![Página del servidor](docs/capturas/servidor.png)
@@ -93,7 +97,7 @@ Inicia el servidor (pestaña Servidor) y usa el modelo **`auto`**: es siempre el
 
 ## Imágenes
 
-En Configuración → Imágenes, «Automático» instala en un clic **Z-Image-Turbo** (Apache 2.0) a la medida de tu GPU, con su propio motor (stable-diffusion.cpp). Al pedir una imagen en el chat se libera la GPU, entra el generador y, al terminar, fallar o cancelar, vuelve el modelo de texto. Se guarda en `<usuario>/LlamaDesk/imagen` y los motores del usuario en `<usuario>/LlamaDesk/engine` (tienen prioridad sobre los del instalador).
+En Configuración → Imágenes, «Automático» usa el modelo que elijas como predeterminado, con su propio motor (stable-diffusion.cpp). Se descargan en **Descargar → Modelos de imagen** (Z-Image-Turbo, FLUX.2 klein 4B, Qwen-Image 2.1 Turbo, RealVisXL V5 Lightning o DreamShaper 8): cada uno indica si va bien en tu gráfica, trae todo lo que necesita y se guarda en su propia carpeta. Al pedir una imagen en el chat se libera la GPU, entra el generador y, al terminar, fallar o cancelar, vuelve el modelo de texto. Se guarda en `<usuario>/LlamaDesk/imagen` y los motores del usuario en `<usuario>/LlamaDesk/engine` (tienen prioridad sobre los del instalador).
 
 ## Logo e instalador
 

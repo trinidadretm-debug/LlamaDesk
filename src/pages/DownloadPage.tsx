@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, Eye, FolderOpen, Heart, KeyRound, Loader2, Pause, Play, Search, Star, Trash2, TriangleAlert, X } from "lucide-react";
+import { Download, Eye, FolderOpen, Heart, Image, KeyRound, MessageSquare, Loader2, Pause, Play, Search, Star, Trash2, TriangleAlert, X } from "lucide-react";
 import { api, type NewFile, type DownloadRow, type QuantEntry, type RepoDetail, type RepoSummary } from "@/lib/api";
 import { useDownloads } from "@/stores/downloads";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { ask, askText } from "@/components/ui/dialog";
 import { Chip, FitBadge, fmtCtx, fmtParams } from "@/components/ui/chips";
 import { cn, formatBytes } from "@/lib/utils";
 import { FolderPicker } from "@/components/settings/FolderPicker";
+import { ImageModels } from "@/components/models/ImageModels";
 
 const SORTS = [
   { id: "downloads", label: "Más descargados" },
@@ -188,7 +189,7 @@ function Queue() {
         </Button>
       </div>
       {groups.map((g) => {
-        const model = g.find((r) => r.kind === "model") ?? g[0];
+        const model = g.find((r) => r.kind === "model") ?? g[g.length - 1]; // la lista va de nuevo a antiguo: el último es el modelo
         const total = g.reduce((n, r) => n + r.size, 0);
         const done = g.reduce((n, r) => n + (r.status === "done" ? r.size : (live[r.id]?.downloaded ?? r.downloaded)), 0);
         const speed = g.reduce((n, r) => n + (live[r.id]?.speed ?? 0), 0);
@@ -257,6 +258,38 @@ function Queue() {
 }
 
 export default function DownloadPage() {
+  const [tab, setTab] = useState<"text" | "image">("text");
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex gap-1 border-b border-border bg-panel px-4 py-2">
+        {(
+          [
+            ["text", "Modelos de chat", MessageSquare],
+            ["image", "Modelos de imagen", Image],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id} className={cn("flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm", tab === id ? "bg-accent/15 text-accent" : "text-muted hover:text-fg")}>
+            <Icon className="h-4 w-4" /> {label}
+          </button>
+        ))}
+      </div>
+      <div className={cn("min-h-0 flex-1", tab !== "text" && "hidden")}>
+        <TextModels />
+      </div>
+      {tab === "image" && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="mx-auto max-w-4xl">
+            <ImageModels />
+          </div>
+        </div>
+      )}
+      <Queue />
+    </div>
+  );
+}
+
+/** Buscador de modelos GGUF en Hugging Face. */
+function TextModels() {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("downloads");
   const [results, setResults] = useState<RepoSummary[]>([]);
@@ -368,7 +401,6 @@ export default function DownloadPage() {
           </div>
         )}
       </div>
-      <Queue />
     </div>
   );
 }

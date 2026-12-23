@@ -43,10 +43,36 @@ export interface ToolSettings {
   braveKey: string | null;
 }
 
+/** good: holgado en la GPU · slow: repartido con la RAM · cpu: sin GPU NVIDIA · none: no cabe */
+export type ImageFit = "good" | "slow" | "cpu" | "none";
+
+export interface ImageModel {
+  id: string;
+  name: string;
+  desc: string;
+  license: string;
+  nonCommercial: boolean;
+  repo: string;
+  dir: string;
+  recommended: boolean;
+  best: string;
+  quants: { name: string; size: number; fit: ImageFit; installed: boolean; active: boolean }[];
+}
+
+export interface ImageCatalog {
+  gpu: string;
+  vram: number;
+  engineInstalled: boolean;
+  ready: boolean;
+  models: ImageModel[];
+}
+
 export interface ImageSettings {
   designEnabled: boolean;
   backend: "auto" | "none" | "sdcpp" | "a1111" | "comfyui" | "openai";
   imageDir: string;
+  /** Modelo de imagen predeterminado («id:cuantización»); vacío = el mejor instalado. */
+  imageModel: string;
   outputDir: string;
   freeVram: boolean;
   width: number;
@@ -456,8 +482,8 @@ export const api = {
   profileGet: (path: string) => invoke<ModelProfile>("profile_get", { path }),
   profileSet: (path: string, profile: ModelProfile) => invoke<void>("profile_set", { path, profile }),
   modelDelete: (path: string) => invoke<void>("model_delete", { path }),
-  imageStatus: () => invoke<{ ready: boolean; model: string; quant: string; engineInstalled: boolean }>("image_status"),
-  imageInstall: () => invoke<void>("image_install"),
+  imageCatalog: () => invoke<ImageCatalog>("image_catalog"),
+  imageInstall: (id: string, quant: string) => invoke<void>("image_install", { id, quant }),
   modelsMovePlan: (image: boolean, to: string) => invoke<{ files: number; bytes: number; free: number | null }>("models_move_plan", { image, to }),
   modelsMove: (image: boolean, to: string) => invoke<string[]>("models_move", { image, to }),
   cpuInfo: () => invoke<CpuTopology>("cpu_info"),

@@ -3,6 +3,7 @@
 //! (fase 7), tanto ejecutándolas en el servidor como exponiéndolas por MCP.
 
 pub mod image;
+pub mod image_catalog;
 pub mod web;
 
 use std::sync::Arc;
@@ -99,11 +100,12 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &Value) -> ToolOutput 
             };
         }
         "crear_imagen" => {
+            let (width, height) = ctx.image.fit_size(num("ancho").unwrap_or(ctx.image.width).clamp(256, 2048), num("alto").unwrap_or(ctx.image.height).clamp(256, 2048));
             let req = image::GenRequest {
                 prompt: args.get("prompt").and_then(Value::as_str).unwrap_or("").to_string(),
                 negative: args.get("negativo").and_then(Value::as_str).map(String::from).unwrap_or_else(|| ctx.image.negative.clone()),
-                width: num("ancho").unwrap_or(ctx.image.width).clamp(256, 2048) / 64 * 64,
-                height: num("alto").unwrap_or(ctx.image.height).clamp(256, 2048) / 64 * 64,
+                width,
+                height,
                 seed: args.get("semilla").and_then(Value::as_i64).unwrap_or(-1),
             };
             if req.prompt.trim().is_empty() {

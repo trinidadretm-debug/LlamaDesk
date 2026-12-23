@@ -335,38 +335,56 @@ async fn served_models(s: S<'_>) -> AppResult<Vec<server::model_router::ServedMo
 
 // ── Generador de imágenes ──────────────────────────────────────────
 
+fn image_hw(s: &S<'_>) -> (u64, u64) {
+    let t = s.telemetry.snapshot();
+    (t.gpus.first().map(|g| g.vram_total).unwrap_or(0), t.ram_total)
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ImageStatus {
-    ready: bool,
-    model: String,
-    quant: String,
+struct ImageCatalog {
+    gpu: String,
+    vram: u64,
     engine_installed: bool,
+    /// Hay un modelo listo para usarse con el generador propio.
+    ready: bool,
+    models: Vec<tools::image_catalog::Row>,
 }
 
 #[tauri::command]
-async fn image_status(s: S<'_>) -> AppResult<ImageStatus> {
-    let r = AppSettings::load(&s.db)?.image.resolved();
-    let vram = s.telemetry.snapshot().gpus.first().map(|g| g.vram_total).unwrap_or(0);
-    Ok(ImageStatus {
-        ready: r.generation_ready(),
-        model: std::path::Path::new(&r.sd_model).file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
-        quant: tools::image::preset_quant(vram).into(),
-        engine_installed: tools::image::sd_engine().is_some(),
+async fn image_catalog(s: S<'_>) -> AppResult<ImageCatalog> {
+    let img = AppSettings::load(&s.db)?.image;
+    let (vram, ram) = image_hw(&s);
+    let engine_installed = tools::image::sd_engine().is_some();
+    let models = tools::image_catalog::rows(&img.image_dir, &img.image_model, vram, ram);
+    Ok(ImageCatalog {
+        gpu: s.telemetry.snapshot().gpus.first().map(|g| g.name.clone()).unwrap_or_default(),
+        vram,
+        engine_installed,
+        ready: engine_installed && models.iter().any(|m| m.quants.iter().any(|q| q.active)),
+        models,
     })
 }
 
-/// Instala el generador recomendado: motor (GitHub) y modelo adecuado a la GPU (cola de descargas).
+/// Descarga un modelo de imagen a su carpeta y, si falta, el motor (GitHub).
+/// Sin `id`: el recomendado para la GPU de este PC.
 #[tauri::command]
-async fn image_install(s: S<'_>) -> AppResult<()> {
+async fn image_install(s: S<'_>, id: Option<String>, quant: Option<String>) -> AppResult<()> {
+    use tools::image_catalog::{recommended, Model};
     let cfg = AppSettings::load(&s.db)?;
-    let vram = s.telemetry.snapshot().gpus.first().map(|g| g.vram_total).unwrap_or(0);
-    let dir = tools::image::preset_dest(&cfg.image).to_string_lossy().into_owned();
+    let (vram, ram) = image_hw(&s);
+    let m = Model::find(id.as_deref().unwrap_or(recommended(vram, ram))).ok_or_else(|| AppError::msg("Modelo de imagen desconocido."))?;
+    let quant = quant.unwrap_or_else(|| m.best(vram, ram).into());
+    let wanted = m.files(&quant).ok_or_else(|| AppError::msg(format!("{} no tiene la versión {quant}.", m.name)))?;
+    let dir = m.dir(&cfg.image.image_dir);
+    if s.downloads.list()?.iter().any(|d| d.kind == "image" && d.status != "done" && relocate::is_inside(std::path::Path::new(&d.dest), &dir)) {
+        return Err(AppError::msg(format!("{} ya se está descargando: mira la lista de descargas.", m.name)));
+    }
     let http = tool_http();
     let mut files = Vec::new();
-    for (repo, path) in tools::image::preset_files(vram) {
+    for (repo, path) in wanted {
         let f = hub::hf_api::tree(&http, repo, None).await.map_err(AppError::msg)?.into_iter().find(|f| f.path == path).ok_or_else(|| AppError::msg(format!("No se encuentra {path} en {repo}")))?;
-        files.push(hub::downloader::NewFile { repo: repo.into(), path: f.path, size: f.size, sha256: f.sha256, kind: "image".into(), dir: Some(dir.clone()) });
+        files.push(hub::downloader::NewFile { repo: repo.into(), path: f.path, size: f.size, sha256: f.sha256, kind: "image".into(), dir: Some(dir.to_string_lossy().into_owned()) });
     }
     s.downloads.enqueue(&cfg, files, None)?;
     if tools::image::sd_engine().is_none() {
@@ -379,11 +397,12 @@ async fn image_install(s: S<'_>) -> AppResult<()> {
 fn move_items(cfg: &AppSettings, image: bool, to: &str) -> AppResult<(std::path::PathBuf, Vec<relocate::Item>)> {
     use relocate::Kind;
     if image {
-        let mut dest = cfg.image.clone();
-        dest.image_dir = to.into();
-        let dest = tools::image::preset_dest(&dest);
-        let items = relocate::list(Kind::Image, &tools::image::preset_dest(&cfg.image), &dest)?;
-        return Ok((dest, items));
+        // Solo las carpetas de los modelos del catálogo: en la elegida puede haber otras cosas.
+        let mut items = Vec::new();
+        for m in tools::image_catalog::MODELS {
+            items.extend(relocate::list(Kind::Image, &m.dir(&cfg.image.image_dir), &m.dir(to))?);
+        }
+        return Ok((to.into(), items));
     }
     let dest = std::path::PathBuf::from(to);
     let items = relocate::list(Kind::Models, std::path::Path::new(&cfg.download_dir), &dest)?;
@@ -401,7 +420,7 @@ async fn models_move_plan(s: S<'_>, image: bool, to: String) -> AppResult<reloca
 #[tauri::command]
 async fn models_move(app: tauri::AppHandle, s: S<'_>, image: bool, to: String) -> AppResult<Vec<String>> {
     let cfg = AppSettings::load(&s.db)?;
-    let from = if image { tools::image::preset_dest(&cfg.image) } else { std::path::PathBuf::from(&cfg.download_dir) };
+    let from = if image { std::path::PathBuf::from(&cfg.image.image_dir) } else { std::path::PathBuf::from(&cfg.download_dir) };
     let (dest, items) = move_items(&cfg, image, &to)?;
     if s.downloads.list()?.iter().any(|d| d.status != "done" && relocate::is_inside(std::path::Path::new(&d.dest), &from)) {
         return Err(AppError::msg("Hay descargas sin terminar en esa carpeta: termínalas o cancélalas antes de moverla."));
@@ -836,7 +855,7 @@ pub fn run() {
             profile_set,
             model_delete,
             cpu_info,
-            image_status,
+            image_catalog,
             image_install,
             models_move_plan,
             models_move,

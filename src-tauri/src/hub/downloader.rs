@@ -174,6 +174,8 @@ impl Downloader {
             needed += f.size.saturating_sub(have);
             rows.push((f, dest, "queued"));
         }
+        // El espacio se mira en la unidad de destino, que puede no ser la de los modelos de chat.
+        let base = files[0].dir.as_ref().map(PathBuf::from).unwrap_or(base);
         if let Some(free) = free_space(&base) {
             if needed + 512 * 1024 * 1024 > free {
                 return Err(AppError::msg(format!(

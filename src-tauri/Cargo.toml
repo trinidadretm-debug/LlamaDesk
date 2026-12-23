@@ -1,6 +1,6 @@
 [package]
 name = "llamadesk"
-version = "0.1.7"
+version = "0.1.8"
 description = "LlamaDesk: IA local con llama.cpp"
 authors = ["LlamaDesk"]
 edition = "2024"

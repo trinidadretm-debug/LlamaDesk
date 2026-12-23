@@ -15,6 +15,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::image_catalog;
 use crate::engine::sidecar::EngineManager;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +27,11 @@ pub struct ImageSettings {
     pub backend: String,
     /// Carpeta de los modelos de imagen (aparte de los de chat).
     pub image_dir: String,
+    /// Modelo predeterminado del catálogo («id:cuantización»); vacío = el mejor instalado.
+    pub image_model: String,
+    /// Máximo de píxeles del modelo en uso (0 = sin límite). Solo en `resolved()`.
+    #[serde(skip)]
+    pub max_area: u32,
     pub output_dir: String,
     /// Expulsar el modelo de texto mientras se genera (y recargarlo después).
     pub free_vram: bool,
@@ -62,6 +68,8 @@ impl Default for ImageSettings {
             design_enabled: true,
             backend: "auto".into(),
             image_dir: dirs::home_dir().unwrap_or_default().join("LlamaDesk").join("imagen").to_string_lossy().into_owned(),
+            image_model: String::new(),
+            max_area: 0,
             output_dir: out.to_string_lossy().into_owned(),
             free_vram: true,
             width: 1024,
@@ -393,42 +401,13 @@ pub async fn generate(http: &reqwest::Client, s: &ImageSettings, engine: Option<
     task.await.map_err(|e| e.to_string())?
 }
 
-// ── Generador recomendado (Z-Image-Turbo + stable-diffusion.cpp) ───
+// ── Generador propio (stable-diffusion.cpp + catálogo de modelos) ──
 
 /// Release probada de stable-diffusion.cpp (sus opciones cambian a menudo: versión fija).
 pub const SD_TAG: &str = "master-1281-b76a6c3";
-const VAE: &str = "ae.safetensors";
-const TEXT_ENCODER: &str = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
 
 /// Una imagen cada vez; también impide mover el modelo mientras se usa.
 pub static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn preset_dir(image_dir: &str) -> PathBuf {
-    Path::new(image_dir).join("z-image-turbo")
-}
-
-/// Cuantización según la VRAM: con --offload-to-cpu solo está en la GPU la parte que trabaja.
-pub fn preset_quant(vram: u64) -> &'static str {
-    match vram / (1024 * 1024 * 1024) {
-        0..=5 => "Q3_K",
-        6..=7 => "Q4_K",
-        8..=11 => "Q6_K",
-        _ => "Q8_0",
-    }
-}
-
-/// Repo y archivo de Hugging Face de cada pieza.
-pub fn preset_files(vram: u64) -> Vec<(&'static str, String)> {
-    vec![
-        ("leejet/Z-Image-Turbo-GGUF", format!("z_image_turbo-{}.gguf", preset_quant(vram))),
-        ("unsloth/Qwen3-4B-Instruct-2507-GGUF", TEXT_ENCODER.into()),
-        ("Comfy-Org/z_image_turbo", format!("split_files/vae/{VAE}")),
-    ]
-}
-
-pub fn preset_dest(s: &ImageSettings) -> PathBuf {
-    preset_dir(&s.image_dir)
-}
 
 pub fn sd_engine() -> Option<PathBuf> {
     let root = crate::engine::user_dir();
@@ -439,33 +418,40 @@ pub fn sd_engine() -> Option<PathBuf> {
 }
 
 impl ImageSettings {
-    /// "auto": usa el generador recomendado si está instalado (motor + los tres archivos).
+    /// "auto": usa el modelo predeterminado del catálogo si está instalado (motor + archivos).
     pub fn resolved(&self) -> ImageSettings {
         let mut s = self.clone();
         if s.backend != "auto" {
             return s;
         }
         s.backend = "none".into();
-        let dir = preset_dir(&s.image_dir);
-        let model = ["Q8_0", "Q6_K", "Q5_0", "Q4_K", "Q4_0", "Q3_K", "Q2_K"].iter().map(|q| dir.join(format!("z_image_turbo-{q}.gguf"))).find(|p| p.is_file());
-        let (vae, llm) = (dir.join(VAE), dir.join(TEXT_ENCODER));
-        if let (Some(exe), Some(model), true, true) = (sd_engine(), model, vae.is_file(), llm.is_file()) {
-            let t = |p: &Path| p.to_string_lossy().into_owned();
+        let found = image_catalog::active(&s.image_dir, &s.image_model).and_then(|(m, q)| Some((m, m.paths(&s.image_dir, q)?)));
+        if let (Some(exe), Some((m, (model, llm, vae)))) = (sd_engine(), found) {
+            let t = |p: PathBuf| p.to_string_lossy().into_owned();
             s.backend = "sdcpp".into();
-            s.sd_exe = t(&exe);
-            s.sd_model_kind = "diffusion".into();
-            s.sd_model = t(&model);
-            s.sd_vae = t(&vae);
-            s.sd_llm = t(&llm);
+            s.sd_exe = t(exe);
+            s.sd_model_kind = if m.checkpoint { "checkpoint" } else { "diffusion" }.into();
+            s.sd_model = t(model);
+            s.sd_vae = vae.map(t).unwrap_or_default();
+            s.sd_llm = llm.map(t).unwrap_or_default();
             s.sd_clip_l.clear();
             s.sd_clip_g.clear();
             s.sd_t5xxl.clear();
-            s.sd_extra_args = "--offload-to-cpu --attn-type off,diffusion=flash".into();
-            // Modelo destilado: 8 pasos y sin CFG (el prompt negativo no se usa).
-            s.steps = 8;
-            s.cfg = 1.0;
+            s.sd_extra_args = format!("--offload-to-cpu --attn-type off,diffusion=flash {}", m.args);
+            // Los destilados van a pocos pasos y sin CFG (el prompt negativo no se usa).
+            s.steps = m.steps;
+            s.cfg = m.cfg;
+            s.max_area = m.max_area;
         }
         s
+    }
+
+    /// Tamaño pedido, reducido (misma proporción) al máximo del modelo.
+    pub fn fit_size(&self, w: u32, h: u32) -> (u32, u32) {
+        let area = w * h;
+        let k = if self.max_area > 0 && area > self.max_area { (self.max_area as f64 / area as f64).sqrt() } else { 1.0 };
+        let f = |v: u32| ((v as f64 * k) as u32).clamp(256, 2048) / 64 * 64;
+        (f(w), f(h))
     }
 }
 
@@ -517,6 +503,7 @@ mod tests {
         assert_eq!(split_args(r#"--sampling-method euler_a --lora "C:/mis loras""#), vec!["--sampling-method", "euler_a", "--lora", "C:/mis loras"]);
         let vacio = ImageSettings { image_dir: "Z:/no-existe".into(), ..Default::default() };
         assert!(!vacio.generation_ready() && vacio.resolved().backend == "none");
-        assert_eq!(preset_quant(8 * 1024 * 1024 * 1024), "Q6_K");
+        let sd15 = ImageSettings { max_area: 768 * 512, ..Default::default() };
+        assert_eq!((sd15.fit_size(1024, 1024), sd15.fit_size(512, 768), vacio.fit_size(1024, 1500)), ((576, 576), (512, 768), (1024, 1472)));
     }
 }
