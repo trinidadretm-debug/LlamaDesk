@@ -164,6 +164,9 @@ impl Telemetry {
                     "engine": {
                         "status": st.status,
                         "offload": st.offload,
+                        "partialLayers": st.partial_layers,
+                        "modelMib": st.model_mib,
+                        "modelGpuMib": st.model_gpu_mib,
                         "nCtx": st.n_ctx,
                         "cacheType": arg_value(&st.args, &["-ctk", "--cache-type-k"]),
                         "flashAttn": arg_value(&st.args, &["-fa", "--flash-attn"]),

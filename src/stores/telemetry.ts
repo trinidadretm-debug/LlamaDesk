@@ -46,6 +46,10 @@ export interface InferenceSample {
 export interface EngineTele {
   status: string;
   offload: string | null;
+  /** Capas en la GPU con sus expertos en RAM (ajuste automático). */
+  partialLayers: number | null;
+  modelMib: number | null;
+  modelGpuMib: number;
   nCtx: number | null;
   cacheType: string | null;
   flashAttn: string | null;

@@ -48,6 +48,11 @@ pub struct EngineState {
     pub offload: Option<String>,
     /// El motor dejó capas enteras en la CPU y perdió la atención fusionada (mucho más lento).
     pub layers_on_cpu: bool,
+    /// Capas que están en la GPU pero con sus expertos en RAM, según el ajuste automático del motor.
+    pub partial_layers: Option<u32>,
+    /// Tamaño del modelo y parte que está en la GPU, en MiB; el resto está en RAM.
+    pub model_mib: Option<f64>,
+    pub model_gpu_mib: f64,
     pub pid: Option<u32>,
     pub args: Vec<String>,
     /// Opciones pedidas que el build activo no admite.
@@ -72,6 +77,9 @@ impl Default for EngineState {
             n_ctx: None,
             offload: None,
             layers_on_cpu: false,
+            partial_layers: None,
+            model_mib: None,
+            model_gpu_mib: 0.0,
             pid: None,
             args: vec![],
             skipped: vec![],
@@ -548,6 +556,14 @@ impl EngineManager {
             .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // Cada intento informa de su propio reparto.
+        self.update(|s| {
+            s.offload = None;
+            s.layers_on_cpu = false;
+            s.partial_layers = None;
+            s.model_mib = None;
+            s.model_gpu_mib = 0.0;
+        });
         let mut child = cmd.spawn().map_err(|e| (Failure::CudaInit, format!("No se pudo lanzar llama-server: {e}")))?;
         let pid = child.id();
         #[cfg(windows)]
@@ -570,6 +586,15 @@ impl EngineManager {
                 while let Ok(Some(line)) = lines.next_line().await {
                     if let Some(off) = parse_offload(&line) {
                         me_log.update(|s| s.offload = Some(off));
+                    }
+                    if let Some(n) = parse_partial_layers(&line) {
+                        me_log.update(|s| s.partial_layers = Some(n));
+                    }
+                    if let Some(m) = parse_model_size(&line) {
+                        me_log.update(|s| s.model_mib = Some(m));
+                    }
+                    if let Some(m) = parse_gpu_buffer(&line) {
+                        me_log.update(|s| s.model_gpu_mib += m);
                     }
                     if is_layer_on_cpu(&line) && !me_log.state().layers_on_cpu {
                         me_log.update(|s| s.layers_on_cpu = true);
@@ -688,6 +713,37 @@ pub fn parse_offload(line: &str) -> Option<String> {
     (frac.contains('/') && rest.contains("layers")).then(|| frac.to_string())
 }
 
+/// "- CUDA0 (…): 31 layers (20 overflowing), 6447 MiB used" → 20. Sin paréntesis, ninguna.
+/// El motor lo repite mientras ajusta: vale la última línea.
+fn parse_partial_layers(line: &str) -> Option<u32> {
+    if !line.contains("params_fit") || !line.contains("MiB used") {
+        return None;
+    }
+    let (_, rest) = line.split_once(" layers")?;
+    match rest.split_once(" overflowing") {
+        Some((n, _)) => n.trim().trim_start_matches('(').trim().parse().ok(),
+        None => Some(0),
+    }
+}
+
+/// "print_info: file size   = 12.01 GiB (4.09 BPW)" → MiB
+fn parse_model_size(line: &str) -> Option<f64> {
+    let (_, rest) = line.split_once("print_info: file size")?;
+    let mut it = rest.trim().trim_start_matches('=').split_whitespace();
+    let n: f64 = it.next()?.parse().ok()?;
+    Some(if it.next()? == "GiB" { n * 1024.0 } else { n })
+}
+
+/// "load_tensors: CUDA0 model buffer size = 5981.31 MiB" → 5981.31 (los búferes de CPU no cuentan).
+fn parse_gpu_buffer(line: &str) -> Option<f64> {
+    let (head, rest) = line.split_once(" model buffer size =")?;
+    let device = head.split_whitespace().last()?;
+    if device.starts_with("CPU") || device.ends_with("_Host") {
+        return None;
+    }
+    rest.split_whitespace().next()?.parse().ok()
+}
+
 /// "resolve_fused_ops: layer 3 is assigned to device CPU but Flash Attention … is assigned to device CUDA0"
 fn is_layer_on_cpu(line: &str) -> bool {
     line.contains("is assigned to device CPU but Flash Attention")
@@ -713,6 +769,15 @@ mod tests {
     fn capas_en_gpu() {
         assert_eq!(super::parse_offload("load_tensors: offloaded 35/49 layers to GPU").as_deref(), Some("35/49"));
         assert_eq!(super::parse_offload("otra cosa"), None);
+        // Líneas reales de b13574 con gemma-4-26B en una GPU de 8 GB.
+        let p = super::parse_partial_layers;
+        assert_eq!(p("0.06 I common_params_fit_impl:   - CUDA0 (NVIDIA GeForce RTX 3070 Ti): 31 layers (20 overflowing),   6447 MiB used,    661 MiB free"), Some(20));
+        assert_eq!(p("0.02 I common_params_fit_impl:   - CUDA0 (NVIDIA GeForce RTX 3070 Ti): 31 layers,   3236 MiB used,   3872 MiB free"), Some(0));
+        assert_eq!(p("load_tensors: offloaded 31/31 layers to GPU"), None);
+        assert_eq!(super::parse_model_size("0.06 I print_info: file size   = 12.01 GiB (4.09 BPW)").map(|m| m.round()), Some(12298.0));
+        assert_eq!(super::parse_gpu_buffer("0.16 I load_tensors:        CUDA0 model buffer size =  5981.31 MiB"), Some(5981.31));
+        assert_eq!(super::parse_gpu_buffer("0.16 I load_tensors:   CPU_Mapped model buffer size =   748.00 MiB"), None);
+        assert_eq!(super::parse_gpu_buffer("0.16 I load_tensors:    CUDA_Host model buffer size =   748.00 MiB"), None);
         assert!(super::is_layer_on_cpu("W resolve_fused_ops: layer 3 is assigned to device CPU but Flash Attention over K/V rows is assigned to device CUDA0 (usually due to missing support)"));
         assert!(!super::is_layer_on_cpu("offloaded 42/42 layers to GPU"));
     }

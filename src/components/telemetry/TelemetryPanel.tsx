@@ -3,7 +3,7 @@ import { Cpu, Gauge, MemoryStick, MonitorCog, Server } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useState } from "react";
 import { api, type RequestLog, type ServerStatus } from "@/lib/api";
-import { useTelemetry } from "@/stores/telemetry";
+import { useTelemetry, type EngineTele } from "@/stores/telemetry";
 import { useEngine } from "@/stores/engine";
 import { useChat } from "@/stores/chat";
 import { Sparkline } from "./Sparkline";
@@ -43,6 +43,16 @@ const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
 
 /** Color del mapa de calor de núcleos según su uso. */
 const heat = (v: number) => `hsl(${Math.max(0, 215 - v * 2.15)}, 85%, ${18 + v * 0.35}%)`;
+
+/** Capas enteras en RAM o, en modelos MoE, capas de la GPU que tienen sus expertos en RAM. */
+function ramLayers(e: EngineTele | null): string {
+  const [gpu, total] = (e?.offload ?? "").split("/").map(Number);
+  if (!e || !total) return "—";
+  const whole = total - gpu;
+  const experts = e.cpuMoe ? total - 1 : Number(e.nCpuMoe ?? e.partialLayers ?? 0);
+  if (!experts) return `${whole}/${total}`;
+  return whole ? `${whole}/${total} + expertos de ${experts}` : `expertos de ${experts}/${total}`;
+}
 
 /** Métricas del modo servidor (solo si está en marcha). */
 function ServerCard() {
@@ -170,8 +180,10 @@ export function TelemetryPanel() {
           <Bar label="Contexto" value={nCtx ? `${contextUsed.toLocaleString("es")} / ${nCtx.toLocaleString("es")}` : "—"} pct={ctxPct} tone="auto" />
           <Row k="1.er token" v={ttftMs ? `${(ttftMs / 1000).toFixed(2)} s` : "—"} />
           <Row k="Capas en GPU" v={engine?.offload ?? (state?.backend === "cpu" ? "0 (CPU)" : "—")} />
-          {engine?.cpuMoe && <Row k="Expertos en RAM" v="todos" />}
-          {engine?.nCpuMoe && <Row k="Expertos en RAM" v={`${engine.nCpuMoe} capas`} />}
+          <Row k="Capas en RAM" v={ramLayers(engine)} />
+          {engine?.modelMib && (
+            <Row k="Modelo GPU / RAM" v={`${(engine.modelGpuMib / 1024).toFixed(1)} / ${(Math.max(0, engine.modelMib - engine.modelGpuMib) / 1024).toFixed(1)} GB`} />
+          )}
           <Row k="KV cache" v={engine?.cacheType ?? "f16"} />
           <Row k="Flash Attention" v={engine?.flashAttn ?? "—"} />
           <Row k="Visión" v={state?.status === "ready" ? (state.vision ? "activa" : "no") : "—"} />
